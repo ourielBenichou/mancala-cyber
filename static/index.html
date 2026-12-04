@@ -39,7 +39,7 @@
             gap: 10px 16px;
             max-width: 1100px;
             margin: 0 auto;
-            padding: 16px 14px 0;
+            padding: 16px 150px 0 14px;
         }
         .turns { display: flex; justify-content: center; gap: 10px; margin: 10px auto 0; width: min(100%, 1000px); }
         .tor, .notTurn {
@@ -143,6 +143,48 @@
             font-size: 16px;
         }
         .history li { padding: 4px 0; border-bottom: 1px solid rgba(255, 255, 255, .12); }
+
+        /* ---- account button in the corner, and the panel it opens ---- */
+        .accountBtn {
+            position: fixed;
+            top: 12px;
+            right: 12px;
+            z-index: 1300;
+            max-width: min(48vw, 200px);
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+            padding: 8px 16px;
+        }
+        .accountPanel {
+            display: none;
+            position: fixed;
+            top: 58px;
+            right: 12px;
+            z-index: 1300;
+            width: min(92vw, 380px);
+            max-height: min(80vh, 680px);
+            overflow: auto;
+            padding: 16px 16px 14px;
+            text-align: left;
+            border: 2px solid var(--brass);
+            border-radius: 18px;
+            background: linear-gradient(165deg, #5a3317, #2b170a);
+            box-shadow: 0 18px 44px rgba(0, 0, 0, .55);
+        }
+        .accountPanel.open { display: block; }
+        .accountPanel h2 { margin: 0 0 4px; font-family: Georgia, serif; color: var(--brass); font-size: 26px; }
+        .accountPanel h3 { margin: 14px 0 4px; font-size: 14px; letter-spacing: .4px; text-transform: uppercase; color: rgba(243, 232, 210, .7); }
+        .accountPanel .stats { grid-template-columns: repeat(4, 1fr); }
+        .accountBtn { border-color: rgba(240, 192, 90, .75); }
+        .accountPanel .passwrap { display: block; }
+        .accountPanel input { width: 100%; margin: 6px 0; }
+        .accountPanel .hint { margin-top: 8px; font-size: 14px; line-height: 1.4; color: rgba(243, 232, 210, .8); }
+        .accountActions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+        .historyScroll { max-height: 240px; overflow: auto; margin-top: 4px; padding-right: 4px; }
+        .history li.win { color: #b7f0d2; }
+        .history li.loss { color: #ffc2b3; }
+        .history .when { font-size: 12px; color: rgba(243, 232, 210, .62); }
 
         /* ---- evaluation bar ---- */
         .evl {

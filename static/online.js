@@ -133,7 +133,7 @@ function startOnline() {
     if (!token) {
         openModal({
             title: "Log in first",
-            body: "Create an account or log in before playing online. Each player needs their own username, and you can do it in the box at the top of the page.",
+            body: "Create an account or log in before playing online. Each player needs their own username. Use the Account button in the corner of the page.",
             buttons: [{ label: "OK", kind: "Start" }]
         });
         return;
@@ -331,9 +331,32 @@ showJoinInfo();
 
 // ---------- accounts: unique username, password, and past games ----------
 
+var accountOpen = false;
+var accountBtn = document.createElement("button");
+accountBtn.type = "button";
+accountBtn.className = "ghost accountBtn";
+accountBtn.textContent = "Log in";
+accountBtn.title = "Account";
+accountBtn.setAttribute("aria-expanded", "false");
+accountBtn.onclick = function () {
+    accountOpen = !accountOpen;
+    account.classList.toggle("open", accountOpen);
+    accountBtn.setAttribute("aria-expanded", accountOpen ? "true" : "false");
+};
 var account = document.createElement("div");
-account.className = "welcome account";
-document.querySelector("main").parentNode.insertBefore(account, document.querySelector("main"));
+account.className = "accountPanel";
+document.body.appendChild(accountBtn);
+document.body.appendChild(account);
+document.addEventListener("click", function (event) {
+    if (!accountOpen) return;
+    if (account.contains(event.target) || accountBtn.contains(event.target)) return;
+    accountOpen = false;
+    account.classList.remove("open");
+    accountBtn.setAttribute("aria-expanded", "false");
+});
+document.addEventListener("keydown", function (event) {
+    if (event.key === "Escape" && accountOpen) accountBtn.click();
+});
 
 function authHeaders() {
     var headers = {"Content-Type": "application/json"};
@@ -788,9 +811,56 @@ function passwordBox(input) {
     return box;
 }
 
+function whenPlayed(text) {
+    var d = parseDbTime(text);
+    if (!d) return text || "";
+    return dayLabel(d) + ", " + d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+}
+
+function gameLine(game) {
+    var item = document.createElement("li");
+    item.className = game.outcome === "win" ? "win" : game.outcome === "loss" ? "loss" : "";
+    var word = game.outcome === "win" ? "Win" : game.outcome === "loss" ? "Loss" : "Draw";
+    var main = document.createElement("div");
+    main.textContent = word + " vs " + game.opponent + "  " + game.my_score + "-" + game.opp_score +
+        (game.resigned ? " (resigned)" : "");
+    var when = document.createElement("div");
+    when.className = "when";
+    when.textContent = whenPlayed(game.played_at);
+    item.appendChild(main);
+    item.appendChild(when);
+    return item;
+}
+
+function gameList(games, emptyText) {
+    var list = document.createElement("ul");
+    list.className = "history";
+    if (!games.length) {
+        var empty = document.createElement("li");
+        empty.textContent = emptyText;
+        list.appendChild(empty);
+    } else {
+        games.forEach(function (game) { list.appendChild(gameLine(game)); });
+    }
+    return list;
+}
+
+function statTile(value, label, kind) {
+    var tile = document.createElement("div");
+    tile.className = "stat" + (kind ? " " + kind : "");
+    var number = document.createElement("b");
+    number.textContent = value;
+    var caption = document.createElement("span");
+    caption.textContent = label;
+    tile.appendChild(number);
+    tile.appendChild(caption);
+    return tile;
+}
+
 function showAccount(info) {
     account.textContent = "";
     if (!info || !info.username) {
+        accountBtn.textContent = "Log in";
         var user = document.createElement("input");
         user.placeholder = "Username";
         user.maxLength = 20;
@@ -805,18 +875,61 @@ function showAccount(info) {
         create.className = "ghost";
         create.textContent = "Create account";
         create.onclick = function () { postAccount("/api/register", user.value, pass.value); };
+        var actions = document.createElement("div");
+        actions.className = "accountActions";
+        actions.appendChild(login);
+        actions.appendChild(create);
         var hint = document.createElement("div");
+        hint.className = "hint";
         hint.textContent = "Log in to play online and save your results. A new account can log in once the owner approves it.";
         account.appendChild(user);
         account.appendChild(passwordBox(pass));
-        account.appendChild(document.createElement("br"));
-        account.appendChild(login);
-        account.appendChild(create);
+        account.appendChild(actions);
         account.appendChild(hint);
         return;
     }
-    var hello = document.createElement("div");
-    hello.textContent = info.username + " — " + info.wins + " wins, " + info.losses + " losses, " + info.draws + " draws";
+    accountBtn.textContent = info.username;
+    var games = info.games || [];
+    var played = info.wins + info.losses + info.draws;
+    var name = document.createElement("h2");
+    name.textContent = info.username;
+    var stats = document.createElement("div");
+    stats.className = "stats";
+    stats.appendChild(statTile(played ? Math.round(100 * info.wins / played) + "%" : "—", "Win rate"));
+    stats.appendChild(statTile(String(info.wins), "Wins", "win"));
+    stats.appendChild(statTile(String(info.losses), "Losses", "loss"));
+    stats.appendChild(statTile(String(info.draws), "Draws"));
+    account.appendChild(name);
+    account.appendChild(stats);
+    account.appendChild(accountActions(info));
+
+    var recentTitle = document.createElement("h3");
+    recentTitle.textContent = "Recent games";
+    account.appendChild(recentTitle);
+    account.appendChild(gameList(games.slice(0, 5), "No finished games yet."));
+
+    if (games.length > 5) {                             // the full list, once recent games no longer cover it
+        var historyTitle = document.createElement("h3");
+        historyTitle.textContent = "Game history";
+        account.appendChild(historyTitle);
+        var scroll = document.createElement("div");
+        scroll.className = "historyScroll";
+        scroll.appendChild(gameList(games, "No finished games yet."));
+        account.appendChild(scroll);
+    }
+
+}
+
+function accountActions(info) {
+    var actions = document.createElement("div");
+    actions.className = "accountActions";
+    if (info.is_owner) {                                // only the owner account gets this
+        var panel = document.createElement("button");
+        panel.className = "Start";
+        panel.textContent = info.waiting_count ? "Owner panel (" + info.waiting_count + " waiting)" : "Owner panel";
+        panel.onclick = openAdmin;
+        actions.appendChild(panel);
+    }
     var out = document.createElement("button");
     out.className = "ghost";
     out.textContent = "Log out";
@@ -846,30 +959,8 @@ function showAccount(info) {
             doLogout();
         }
     };
-    account.appendChild(hello);
-    if (info.is_owner) {                                // only the owner account gets this
-        var panel = document.createElement("button");
-        panel.className = "Start";
-        panel.textContent = info.waiting_count ? "Owner panel (" + info.waiting_count + " waiting)" : "Owner panel";
-        panel.onclick = openAdmin;
-        account.appendChild(panel);
-    }
-    account.appendChild(out);
-    var list = document.createElement("ul");
-    list.className = "history";
-    (info.games || []).forEach(function (game) {
-        var item = document.createElement("li");
-        var word = game.outcome === "win" ? "Win" : game.outcome === "loss" ? "Loss" : "Draw";
-        item.textContent = word + " against " + game.opponent + ", " + game.my_score + "-" + game.opp_score +
-            (game.resigned ? " (resigned)" : "") + ", " + game.played_at;
-        list.appendChild(item);
-    });
-    if (!info.games || info.games.length === 0) {
-        var empty = document.createElement("li");
-        empty.textContent = "No finished games yet.";
-        list.appendChild(empty);
-    }
-    account.appendChild(list);
+    actions.appendChild(out);
+    return actions;
 }
 
 window.addEventListener("pagehide", function () {
