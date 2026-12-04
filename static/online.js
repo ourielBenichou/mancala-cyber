@@ -4,6 +4,8 @@
 
 var socket = null;
 var roomStarted = false;      // true once both players are in the room and a board has arrived
+var opponentLeft = false;     // true after the other player quits, so "play again" cannot start an empty game
+var rematchWants = [false, false];                 // which seats have agreed to play another game
 var token = localStorage.getItem("mancalaToken") || "";
 var leavingAccount = false;                        // true while a logout is saving a game, so the record is not drawn and then wiped
 
@@ -22,6 +24,12 @@ function socketURL() {
 
 function sendOnline(obj) {
     socket.send(JSON.stringify(obj));
+}
+
+// Online only: say yes to another game. It starts when the other player says yes too.
+function askRematch() {
+    if (rematchWants[myPlayer]) return;
+    sendOnline({ type: "restart" });
 }
 
 function showStatus(text, buttons) {
@@ -101,6 +109,8 @@ function leaveRoom() {
     socket = null;
     online = false;
     roomStarted = false;
+    opponentLeft = false;
+    rematchWants = [false, false];
     cancelAnimation();
     onlineNames = null;
     if (old) old.close();
@@ -109,6 +119,9 @@ function leaveRoom() {
     torB.textContent = "Player B's turn";
     torA.style.display = "none";
     torB.style.display = "none";
+    draw.className = "Win";
+    winA.className = "Win";
+    winB.className = "Win";
     modeBtn.style.display = "";
     updateModeButton();                           // the label and the difficulty button match the mode again
     onlineBtn.style.display = "";
@@ -216,6 +229,7 @@ function showState(msg) {
         board = msg.board;
         current = msg.current;
         gameOver = false;
+        if (!msg.over) rematchWants = [false, false];
         draw.className = "Win";                       // hide old result overlays;
         winA.className = "Win";                       // refresh() shows the right one again
         winB.className = "Win";
@@ -252,6 +266,9 @@ function onServerMessage(event) {
         else showStatus("Joined room " + msg.room);
     } else if (msg.type === "state") {
         afterAnimation(function () { showState(msg); });      // a board that arrives mid-animation waits its turn
+    } else if (msg.type === "rematch") {
+        rematchWants = msg.wants || [false, false];
+        if (typeof updateResultPrompt === "function") updateResultPrompt();
     } else if (msg.type === "kicked") {                 // the owner blocked or removed this account
         leaveRoom();
         token = "";
@@ -260,18 +277,21 @@ function onServerMessage(event) {
         showMessage("Removed from the game", msg.message || "The owner removed you from the game.");
     } else if (msg.type === "left") {
         cancelAnimation();
-        if (roomStarted && !gameOver) {             // they left in the middle: you win
+        opponentLeft = true;                       // before refresh, so the win banner does not offer another game
+        var wasPlaying = roomStarted && !gameOver;
+        if (wasPlaying) {                           // they left in the middle: you win
             board = resignBoard(board, 1 - myPlayer);
             lastMove = { from: -1, end: -1, text: moverLabel(1 - myPlayer) + " left the game. You win." };
             gameOver = true;
             refresh();
             loadAccount();
-        } else {
-            gameOver = true;
-            showStatus("The other player left.", [
-                { label: "Back to the start", kind: "Start", onClick: leaveRoom }
-            ]);
         }
+        draw.className = "Win";                    // take down "Click to play again"; nobody is left to play
+        winA.className = "Win";
+        winB.className = "Win";
+        showStatus(wasPlaying ? "The other player left. You win." : "The other player left.", [
+            { label: "Back to the start", kind: "Start", onClick: leaveRoom }
+        ]);
     } else if (msg.type === "error") {
         if (!online) {                                // could not get into a room
             openModal({

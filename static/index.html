@@ -248,7 +248,7 @@
             padding: 34px 20px;
             border: 3px solid var(--brass);
             border-radius: 24px;
-            cursor: pointer;
+            cursor: default;
             color: var(--bone);
             font: inherit;
             background: linear-gradient(160deg, #5a3317, #2b170a);
@@ -256,7 +256,8 @@
             animation: winPop .5s cubic-bezier(.2, 1.4, .4, 1);
         }
         .Win-H strong { font-family: Georgia, serif; font-size: clamp(30px, 7vw, 52px); color: var(--brass); }
-        .Win-H span { font-size: 18px; }
+        .Win-H span { font-size: 18px; text-align: center; }
+        .winActions { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; margin-top: 6px; }
 
         /* ---- dialog (rules, online lobby, messages) ---- */
         .modalBack {
@@ -571,9 +572,9 @@
         <h1>Benichou's Mancala</h1>
     </header>
 
-    <button id="ad" class="Win" onclick="showBoard()"><strong>Draw</strong><span>Click to play again</span></button>
-    <button id="ab" class="Win" onclick="showBoard()"><strong>Player A wins!</strong><span>Click to play again</span></button>
-    <button id="ac" class="Win" onclick="showBoard()"><strong>Player B wins!</strong><span>Click to play again</span></button>
+    <div id="ad" class="Win"></div>
+    <div id="ab" class="Win"></div>
+    <div id="ac" class="Win"></div>
 
     <main>
         <div id="aa">

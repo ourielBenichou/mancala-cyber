@@ -112,6 +112,14 @@ def remember_game(room):
     room["recorded"] = True
 
 
+async def broadcast_rematch(room):
+    """Tell both players who has agreed to play again. The board stays as it is."""
+    message = {"type": "rematch", "wants": list(room.get("rematch") or [False, False])}
+    for ws in room["players"]:
+        if ws is not None:
+            await send(ws, message)
+
+
 async def broadcast_state(room):
     remember_game(room)
     board = room["board"]
@@ -164,6 +172,7 @@ async def game_socket(ws: WebSocket):
                         "code": code, "board": START[:], "current": 0,
                         "players": [ws, None], "user_ids": [user["id"], None],
                         "names": [user["username"], None], "recorded": False, "last": None, "resigned": None,
+                        "rematch": [False, False],
                     }
                     rooms[code] = room
                     me = 0
@@ -183,7 +192,7 @@ async def game_socket(ws: WebSocket):
                 if room["players"][1] is not None:      # both players are here: start
                     await broadcast_state(room)
 
-            elif kind == "move" and room is not None and room["players"][1] is not None:
+            elif kind == "move" and room is not None and None not in room["players"]:
                 board, pit = room["board"], msg.get("pit")
                 if finished(room) or me != room["current"] or pit not in legal_moves(board, me):
                     await send(ws, {"type": "error", "message": "Illegal move"})
@@ -193,25 +202,35 @@ async def game_socket(ws: WebSocket):
                 room["current"] = next_player(room["board"], me, extra)
                 await broadcast_state(room)
 
-            elif kind == "restart" and room is not None and room["players"][1] is not None:
-                if finished(room):
+            elif kind == "restart" and room is not None and None not in room["players"]:
+                if finished(room):                  # a new game starts only when both players have agreed
+                    wants = room.setdefault("rematch", [False, False])
+                    wants[me] = True
+                    if not all(wants):
+                        await broadcast_rematch(room)
+                        continue
                     remember_game(room)
                     room["board"], room["current"] = START[:], 0
                     room["recorded"] = False
                     room["last"] = None
                     room["resigned"] = None
+                    room["rematch"] = [False, False]
                     await broadcast_state(room)
 
-            elif kind == "resign" and room is not None and room["players"][1] is not None:
+            elif kind == "resign" and room is not None and None not in room["players"]:
                 if not finished(room):              # giving up: the other player wins
                     room["resigned"] = me
                     await broadcast_state(room)
     except WebSocketDisconnect:
         pass
     finally:                                    # this player left: tell the other one, close the room
-        if room is not None:
+        if room is not None and me is not None:
             other = room["players"][1 - me]
-            if other is not None:
+            room["players"][me] = None          # so the one who stays cannot restart a game against nobody
+            if other is not None and None not in room["user_ids"]:
+                if not finished(room):          # leaving in the middle is a loss
+                    room["resigned"] = me
+                remember_game(room)
                 await send(other, {"type": "left"})
             rooms.pop(room["code"], None)
 

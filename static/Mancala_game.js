@@ -166,7 +166,12 @@ function computerMove(b) {
 // ---------- UI ----------
 
 function showBoard() {
-    if (online) { sendOnline({ type: "restart" }); return; }   
+    if (online) {
+        // The other player already left, so another game cannot start. Go back instead.
+        if (typeof opponentLeft !== "undefined" && opponentLeft) { leaveRoom(); return; }
+        sendOnline({ type: "restart" });
+        return;
+    }   
     cancelAnimation();
     board = [4, 4, 4, 4, 4, 4, 0, 4, 4, 4, 4, 4, 4, 0];
     current = 0;
@@ -440,17 +445,96 @@ function animateMove(before, player, pit, after, done) {
     setTimeout(next, 280);
 }
 
-function checkGameOver() {
-    if (board[STORE_A] > 24) {
-        winA.className = "Win-H";
-        gameOver = true;
-    } else if (board[STORE_B] > 24) {
-        winB.className = "Win-H";
-        gameOver = true;
-    } else if (board[STORE_A] === 24 && board[STORE_B] === 24) {
-        draw.className = "Win-H";
-        gameOver = true;
+function resultButton(label, kind, onClick, id) {
+    var button = document.createElement("button");
+    button.type = "button";
+    button.className = kind;
+    button.textContent = label;
+    if (id) button.id = id;
+    button.onclick = onClick;
+    return button;
+}
+
+// Who won, plus what you can do next. Online, a new game starts only after both players agree.
+function fillResult(el, title) {
+    el.className = "Win-H";
+    el.textContent = "";
+    var heading = document.createElement("strong");
+    heading.textContent = title;
+    var note = document.createElement("span");
+    note.id = "resultNote";
+    var actions = document.createElement("div");
+    actions.className = "winActions";
+    if (online) {
+        var mine = typeof rematchWants !== "undefined" && rematchWants[myPlayer];
+        actions.appendChild(resultButton(mine ? "Waiting..." : "Play again", "Start", askRematch, "rematchBtn"));
+        actions.appendChild(resultButton("Leave", "ghost", leaveRoom));
+        if (mine) actions.firstChild.disabled = true;
+    } else {
+        actions.appendChild(resultButton("Play again", "Start", showBoard));
+        actions.appendChild(resultButton("Main menu", "ghost", backToMenu));
     }
+    el.appendChild(heading);
+    el.appendChild(note);
+    el.appendChild(actions);
+    updateResultPrompt();
+}
+
+function rematchText() {
+    var wants = typeof rematchWants !== "undefined" ? rematchWants : [false, false];
+    var name = (onlineNames && onlineNames[1 - myPlayer]) || "The other player";
+    if (wants[myPlayer] && !wants[1 - myPlayer]) return "Waiting for " + name + " to agree.";
+    if (wants[1 - myPlayer] && !wants[myPlayer]) return name + " wants to play again.";
+    return "Both players have to agree to play again.";
+}
+
+function updateResultPrompt() {
+    var note = document.getElementById("resultNote");
+    if (!note) return;
+    note.textContent = online ? rematchText() : "Play again, or go back to the menu.";
+    var play = document.getElementById("rematchBtn");
+    if (!play || typeof rematchWants === "undefined") return;
+    play.textContent = rematchWants[myPlayer] ? "Waiting..." : "Play again";
+    play.disabled = !!rematchWants[myPlayer];
+}
+
+// Leave the finished board and go back to the start screen.
+function backToMenu() {
+    cancelAnimation();
+    board = [];
+    moveLog = [];
+    gameOver = true;
+    lastMove = null;
+    draw.className = "Win";
+    winA.className = "Win";
+    winB.className = "Win";
+    torA.style.display = "none";
+    torB.style.display = "none";
+    if (typeof startScreenHtml === "string") gameDiv.innerHTML = startScreenHtml;
+    updateLeaveGuard();
+    updateDifficultyButton();
+}
+
+function checkGameOver() {
+    if (typeof opponentLeft !== "undefined" && opponentLeft) return;   // they left: no "play again" banner
+    var el = null, title = "";
+    if (board[STORE_A] > 24) {
+        el = winA;
+        title = "Player A wins!";
+    } else if (board[STORE_B] > 24) {
+        el = winB;
+        title = "Player B wins!";
+    } else if (board[STORE_A] === 24 && board[STORE_B] === 24) {
+        el = draw;
+        title = "Draw";
+    }
+    if (!el) return;
+    gameOver = true;
+    if (el.className === "Win-H") return;          // already showing, so a refresh does not rebuild the buttons
+    draw.className = "Win";
+    winA.className = "Win";
+    winB.className = "Win";
+    fillResult(el, title);
 }
 
 function refresh() {
