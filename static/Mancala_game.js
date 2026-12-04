@@ -33,8 +33,19 @@ var pendingAfter = [];   // work waiting for the animation to end (online: the n
 var lastMove = null;     // the move that was just played: { from, end, text }, shown under the board
 var onlineNames = null;  // the two players' names, filled in by online.js
 
-var torA = document.getElementById("100");
-var torB = document.getElementById("101");
+// Whose turn. The buttons live just above the board, which the page rebuilds after every move,
+// so they are kept here and copied back in each time.
+function turnButton(id, text, cls) {
+    var el = document.getElementById(id);
+    if (el) return el;
+    el = document.createElement("button");
+    el.id = id;
+    el.className = cls;
+    el.textContent = text;
+    return el;
+}
+var torA = turnButton("100", "Player A's turn", "tor");
+var torB = turnButton("101", "Player B's turn", "notTurn");
 var winA = document.getElementById("ab");
 var winB = document.getElementById("ac");
 var draw = document.getElementById("ad");
@@ -243,13 +254,20 @@ function render(shownBoard, marks) {
     pits += "</div>";
     var pct = 50 + 50 * Math.max(-24, Math.min(24, evaluation)) / 24;     // A's share of the evaluation bar
     var note = (lastMove && !animating) ? escapeHtml(lastMove.text) : "&nbsp;";
+    var playing = bd.length > 0 && !gameOver && !animating;
+    var resignButton = playing
+        ? "<button type='button' class='ghost' onclick='askResign()'>Resign</button>" : "";
     document.getElementById("aa").innerHTML =
+        "<div class='turns'>" + torA.outerHTML + torB.outerHTML + "</div>" +
         "<div class='evl'><span>A</span><div class='evlTrack'><div class='evlFill' style='width:" + pct +
         "%'></div></div><span>B</span><em>" + evaluation + "</em></div>" +
         "<div class='board'>" + storeHtml("storeA", 0, bd[STORE_A], markFor(STORE_A)) + pits +
         storeHtml("storeB", 13, bd[STORE_B], markFor(STORE_B)) + "</div>" +
         "<div class='moveNote'>" + note + "</div>" +
-        "<div class='belowBoard'><button type='button' class='ghost' onclick='ShowRules()'>Rules</button></div>";
+        "<div class='belowBoard'><button type='button' class='ghost' onclick='ShowRules()'>Rules</button>" +
+        resignButton + "</div>";
+    torA = document.getElementById("100");
+    torB = document.getElementById("101");
 }
 
 // ---------- animation: show every stone of a move travelling, so you can follow what happened ----------
@@ -441,19 +459,64 @@ function refresh() {
     checkGameOver();
     if (gameOver) saveComputerGameOnce();
     updateDifficultyButton();
+    updateLeaveGuard();
     if (!gameOver && vsComputer && current === 1) {
         setTimeout(function () {
-            if (vsComputer && current === 1 && !gameOver && !animating) playMove(computerMove(board));
+            if (vsComputer && current === 1 && !gameOver && !animating && !resigning) playMove(computerMove(board));
         }, 600);
     }
 }
 
 // When a game against the computer ends, send it to the server so it is kept in the history.
 // online.js does the sending (it knows the login); nothing happens if nobody is logged in.
-function saveComputerGameOnce() {
+function saveComputerGameOnce(resigned) {
     if (!countable || online || savedGame) return;
     savedGame = true;
-    if (typeof saveComputerGame === "function") saveComputerGame(LEVELS[levelIndex].key, moveLog.slice());
+    if (typeof saveComputerGame === "function") saveComputerGame(LEVELS[levelIndex].key, moveLog.slice(), !!resigned);
+}
+
+// ---------- resigning ----------
+
+var resigning = false;     // true while the "are you sure?" question is open
+
+// What giving up looks like: the other side's store is filled to 25, so the game is over and they won.
+function resignBoard(b, player) {
+    var nb = b.slice();
+    nb[player === 0 ? STORE_B : STORE_A] = 25;
+    return nb;
+}
+
+// Warn the browser before the page closes in the middle of a game that would be lost.
+function updateLeaveGuard() {
+    var live = !gameOver && board.length > 0 && (online ? roomStarted : (countable && moveLog.length > 0));
+    window.onbeforeunload = live ? function (event) { event.preventDefault(); event.returnValue = ""; } : null;
+}
+
+function askResign() {
+    if (gameOver || animating || resigning) return;
+    resigning = true;
+    openModal({
+        title: "Resign this game?",
+        body: online
+            ? "You lose, and your opponent wins. This cannot be undone."
+            : "You lose this game" + (countable && moveLog.length > 0 ? ", and it is saved to your history as a loss" : "") + ". This cannot be undone.",
+        buttons: [
+            { label: "Keep playing", kind: "ghost", onClick: function () { resigning = false; } },
+            { label: "Resign", kind: "Start", onClick: doResign }
+        ]
+    });
+}
+
+function doResign() {
+    resigning = false;
+    if (online) { sendOnline({ type: "resign" }); return; }
+    if (gameOver || animating) return;
+    var loser = vsComputer ? 0 : current;   // against the computer it is always you, even during its turn
+    board = resignBoard(board, loser);
+    lastMove = { from: -1, end: -1, text: moverLabel(loser) + " resigned." };
+    gameOver = true;
+    saveComputerGameOnce(true);             // before refresh, which would otherwise save it as an ordinary game
+    refresh();
 }
 
 function playMove(pit) {
@@ -470,7 +533,7 @@ function playMove(pit) {
 }
 
 function MoveStones(moved) {
-    if (gameOver || animating) return;
+    if (gameOver || animating || resigning) return;
     if (vsComputer && current === 1) return;
     if (online && current !== myPlayer) return;
     var id = Number(moved.id);

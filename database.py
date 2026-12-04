@@ -79,6 +79,7 @@ PG_SCHEMA = [
         score_a      INTEGER NOT NULL,
         score_b      INTEGER NOT NULL,
         result       TEXT NOT NULL CHECK (result IN ('A', 'B', 'draw')),
+        resigned     INTEGER NOT NULL DEFAULT 0,
         played_at    TEXT NOT NULL DEFAULT %s
     )""" % _NOW,
     """CREATE TABLE IF NOT EXISTS sessions (
@@ -93,6 +94,8 @@ PG_MIGRATIONS = [
     "ALTER TABLE users ADD COLUMN IF NOT EXISTS blocked INTEGER NOT NULL DEFAULT 0",
     # Accounts that existed before approval was added count as approved (the default is 1).
     "ALTER TABLE users ADD COLUMN IF NOT EXISTS approved INTEGER NOT NULL DEFAULT 1",
+    # 1 = the game ended because a player resigned or left in the middle.
+    "ALTER TABLE games ADD COLUMN IF NOT EXISTS resigned INTEGER NOT NULL DEFAULT 0",
 ]
 
 _lock = threading.Lock()
@@ -126,6 +129,9 @@ def connect():
                 _conn.execute("ALTER TABLE users ADD COLUMN blocked INTEGER NOT NULL DEFAULT 0")
             if "approved" not in columns:       # older accounts count as approved (the default is 1)
                 _conn.execute("ALTER TABLE users ADD COLUMN approved INTEGER NOT NULL DEFAULT 1")
+            game_columns = [row[1] for row in _conn.execute("PRAGMA table_info(games)")]
+            if "resigned" not in game_columns:
+                _conn.execute("ALTER TABLE games ADD COLUMN resigned INTEGER NOT NULL DEFAULT 0")
             _conn.commit()
             kind = "SQLite file %s" % DB_PATH
         if not _announced:
@@ -320,17 +326,21 @@ def user_by_id(user_id):
     return _user(row)
 
 
-def record_game(player_a_id, player_b_id, score_a, score_b):
-    if score_a > score_b:
+def record_game(player_a_id, player_b_id, score_a, score_b, winner=None, resigned=False):
+    """Save a finished game. The winner is worked out from the scores, unless a player resigned:
+    then the winner is given ("A" or "B"), whatever the scores were at that moment."""
+    if winner is not None:
+        result = winner
+    elif score_a > score_b:
         result = "A"
     elif score_b > score_a:
         result = "B"
     else:
         result = "draw"
     _execute(
-        """INSERT INTO games (player_a_id, player_b_id, score_a, score_b, result)
-           VALUES (?, ?, ?, ?, ?)""",
-        (player_a_id, player_b_id, score_a, score_b, result), commit=True,
+        """INSERT INTO games (player_a_id, player_b_id, score_a, score_b, result, resigned)
+           VALUES (?, ?, ?, ?, ?, ?)""",
+        (player_a_id, player_b_id, score_a, score_b, result, 1 if resigned else 0), commit=True,
     )
     return result
 
@@ -360,15 +370,17 @@ def _computer_id(level):
         return _execute("SELECT id FROM users WHERE username = ?", (name,), result="one")["id"]
 
 
-def record_computer_game(user_id, level, player_score, computer_score):
-    """A finished game against the computer. The player is A, the computer is B."""
-    return record_game(user_id, _computer_id(level), player_score, computer_score)
+def record_computer_game(user_id, level, player_score, computer_score, resigned=False):
+    """A finished game against the computer. The player is A, the computer is B.
+    If the player resigned (or left in the middle), the computer wins."""
+    return record_game(user_id, _computer_id(level), player_score, computer_score,
+                       winner="B" if resigned else None, resigned=resigned)
 
 
 def summary(user_id):
     """Wins, losses, draws, and each past game, from this player's point of view."""
     rows = _execute(
-        """SELECT games.played_at, games.score_a, games.score_b, games.result,
+        """SELECT games.played_at, games.score_a, games.score_b, games.result, games.resigned,
                   a.username AS name_a, b.username AS name_b, games.player_a_id
            FROM games
            JOIN users a ON a.id = games.player_a_id
@@ -399,6 +411,7 @@ def summary(user_id):
             "outcome": outcome,
             "my_score": my_score,
             "opp_score": opp_score,
+            "resigned": bool(row["resigned"]),
         })
     return {"wins": wins, "losses": losses, "draws": draws, "games": games}
 
@@ -444,7 +457,7 @@ def list_users():
 def recent_games(limit=200):
     """The latest finished games between all players, newest first."""
     rows = _execute(
-        """SELECT games.id, games.played_at, games.score_a, games.score_b, games.result,
+        """SELECT games.id, games.played_at, games.score_a, games.score_b, games.result, games.resigned,
                   a.username AS name_a, b.username AS name_b
            FROM games
            JOIN users a ON a.id = games.player_a_id
@@ -461,6 +474,7 @@ def recent_games(limit=200):
         "score_a": row["score_a"],
         "score_b": row["score_b"],
         "result": row["result"],
+        "resigned": bool(row["resigned"]),
     } for row in rows]
 
 

@@ -23,6 +23,9 @@ CREATE TABLE IF NOT EXISTS games (
     score_a      INTEGER NOT NULL,
     score_b      INTEGER NOT NULL,
     result       TEXT NOT NULL CHECK (result IN ('A', 'B', 'draw')),
+    -- 1 = the game ended because a player resigned or left in the middle (database.py adds
+    -- this column to older database files).
+    resigned     INTEGER NOT NULL DEFAULT 0,
     played_at    TEXT NOT NULL DEFAULT (datetime('now'))
 );
 

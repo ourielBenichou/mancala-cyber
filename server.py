@@ -104,13 +104,21 @@ def outcome(board):
     return "draw"
 
 
+def finished(room):
+    """A game is over when a store passes 24, or when a player resigned."""
+    return is_over(room["board"]) or room.get("resigned") is not None
+
+
 def remember_game(room):
-    """Write a finished match once. Both players must be logged in."""
-    if room["recorded"] or not is_over(room["board"]) or None in room["user_ids"]:
+    """Write a finished match to the history, once. Both players must be logged in."""
+    if room["recorded"] or not finished(room) or None in room["user_ids"]:
         return
+    resigned = room.get("resigned")                 # 0 or 1 = the seat that gave up, None = nobody
     database.record_game(
         room["user_ids"][0], room["user_ids"][1],
         room["board"][STORE_A], room["board"][STORE_B],
+        winner=None if resigned is None else ("B" if resigned == 0 else "A"),
+        resigned=resigned is not None,
     )
     room["recorded"] = True
 
@@ -118,7 +126,7 @@ def remember_game(room):
 async def broadcast_state(room):
     remember_game(room)
     board = room["board"]
-    over = is_over(board)
+    over = finished(room)
     message = {
         "type": "state",
         "board": board,
@@ -126,7 +134,8 @@ async def broadcast_state(room):
         "names": room["names"],
         "over": over,
         "last": room.get("last"),
-        "result": outcome(board) if over else None,
+        "resigned": room.get("resigned"),
+        "result": (outcome(board) if room.get("resigned") is None else ("B" if room["resigned"] == 0 else "A")) if over else None,
     }
     for ws in room["players"]:
         if ws is not None:
@@ -165,7 +174,7 @@ async def game_socket(ws: WebSocket):
                     room = {
                         "code": code, "board": START[:], "current": 0,
                         "players": [ws, None], "user_ids": [user["id"], None],
-                        "names": [user["username"], None], "recorded": False, "last": None,
+                        "names": [user["username"], None], "recorded": False, "last": None, "resigned": None,
                     }
                     rooms[code] = room
                     me = 0
@@ -187,7 +196,7 @@ async def game_socket(ws: WebSocket):
 
             elif kind == "move" and room is not None and room["players"][1] is not None:
                 board, pit = room["board"], msg.get("pit")
-                if is_over(board) or me != room["current"] or pit not in legal_moves(board, me):
+                if finished(room) or me != room["current"] or pit not in legal_moves(board, me):
                     await send(ws, {"type": "error", "message": "Illegal move"})
                     continue
                 room["board"], extra = apply_move(board, me, pit)
@@ -196,11 +205,17 @@ async def game_socket(ws: WebSocket):
                 await broadcast_state(room)
 
             elif kind == "restart" and room is not None and room["players"][1] is not None:
-                if is_over(room["board"]):
+                if finished(room):
                     remember_game(room)
                     room["board"], room["current"] = START[:], 0
                     room["recorded"] = False
                     room["last"] = None
+                    room["resigned"] = None
+                    await broadcast_state(room)
+
+            elif kind == "resign" and room is not None and room["players"][1] is not None:
+                if not finished(room):              # giving up: the other player wins
+                    room["resigned"] = me
                     await broadcast_state(room)
     except WebSocketDisconnect:
         pass
@@ -274,6 +289,10 @@ last_computer_game = {}     # user id -> moves of the game saved last, so one ga
 @app.post("/api/computer-game")
 def api_computer_game(body: dict, authorization: str = Header(default="")):
     user = bearer_user(authorization)
+    # A page that is closing can only send a beacon, and a beacon cannot carry the login header,
+    # so the token is also accepted inside the message. A real request's header always wins.
+    if user is None and body.get("token"):
+        user = database.user_for_token(str(body.get("token")))
     if user is None:
         return JSONResponse({"message": "Log in first"}, status_code=401)
     level = body.get("level")
@@ -288,12 +307,15 @@ def api_computer_game(body: dict, authorization: str = Header(default="")):
             return JSONResponse({"message": "That game did not follow the rules"}, status_code=400)
         board, extra = apply_move(board, player, pit)
         player = next_player(board, player, extra)
-    if not is_over(board):
+    resigned = body.get("resigned") is True and not is_over(board)
+    if not is_over(board) and not resigned:
         return JSONResponse({"message": "That game is not finished"}, status_code=400)
+    if resigned and len(moves) == 0:
+        return JSONResponse({"message": "Nothing was played"}, status_code=400)
 
     if last_computer_game.get(user["id"]) == moves:
         return {"saved": False}
-    result = database.record_computer_game(user["id"], level, board[STORE_A], board[STORE_B])
+    result = database.record_computer_game(user["id"], level, board[STORE_A], board[STORE_B], resigned=resigned)
     last_computer_game[user["id"]] = moves
     return {"saved": True, "result": result}
 

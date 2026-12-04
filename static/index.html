@@ -30,7 +30,7 @@
             letter-spacing: .5px;
         }
 
-        /* ---- header: title + whose turn ---- */
+        /* ---- header: title only. Whose turn is shown above the board. ---- */
         header {
             display: flex;
             flex-wrap: wrap;
@@ -41,10 +41,11 @@
             margin: 0 auto;
             padding: 16px 14px 0;
         }
+        .turns { display: flex; justify-content: center; gap: 10px; margin: 10px auto 0; width: min(100%, 1000px); }
         .tor, .notTurn {
             border: none;
             border-radius: 14px;
-            padding: 10px 18px;
+            padding: 8px 16px;
             font: inherit;
             font-weight: 700;
             color: #fff;
@@ -59,10 +60,6 @@
             background: rgba(255, 255, 255, .12);
             opacity: .45;
         }
-        header h1 { order: 2; flex: 1 1 auto; }
-        #100 { order: 1; }
-        #101 { order: 3; }
-
         main {
             display: flex;
             flex-wrap: wrap;
@@ -367,7 +364,7 @@
         }
         .modalBody .sub { margin: 0 0 6px; font-size: 14px; color: rgba(243, 232, 210, .75); }
 
-        .belowBoard { margin-top: 12px; }
+        .belowBoard { margin-top: 12px; display: flex; justify-content: center; gap: 10px; }
 
         /* ---- move animation: follow the stones ---- */
         .board { position: relative; }
@@ -571,9 +568,7 @@
 </head>
 <body>
     <header>
-        <button id="100" class="tor" style="display:none;">Player A's turn</button>
         <h1>Benichou's Mancala</h1>
-        <button id="101" class="notTurn" style="display:none;">Player B's turn</button>
     </header>
 
     <button id="ad" class="Win" onclick="showBoard()"><strong>Draw</strong><span>Click to play again</span></button>

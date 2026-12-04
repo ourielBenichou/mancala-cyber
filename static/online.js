@@ -23,7 +23,7 @@ function sendOnline(obj) {
     socket.send(JSON.stringify(obj));
 }
 
-function showStatus(text) {
+function showStatus(text, buttons) {
     var area = document.getElementById("aa");
     area.textContent = "";
     var card = document.createElement("div");
@@ -31,6 +31,14 @@ function showStatus(text) {
     var heading = document.createElement("h2");
     heading.textContent = text;
     card.appendChild(heading);
+    (buttons || []).forEach(function (spec) {
+        var button = document.createElement("button");
+        button.type = "button";
+        button.className = spec.kind || "ghost";
+        button.textContent = spec.label;
+        button.onclick = spec.onClick;
+        card.appendChild(button);
+    });
     area.appendChild(card);
 }
 
@@ -210,6 +218,10 @@ function showState(msg) {
         draw.className = "Win";                       // hide old result overlays;
         winA.className = "Win";                       // refresh() shows the right one again
         winB.className = "Win";
+        if (msg.resigned !== null && msg.resigned !== undefined) {   // someone gave up: the other side wins
+            board = resignBoard(board, msg.resigned);
+            lastMove = { from: -1, end: -1, text: moverLabel(msg.resigned) + " resigned." };
+        }
         refresh();
         if (msg.over) loadAccount();
     }
@@ -247,8 +259,18 @@ function onServerMessage(event) {
         showMessage("Removed from the game", msg.message || "The owner removed you from the game.");
     } else if (msg.type === "left") {
         cancelAnimation();
-        gameOver = true;
-        showStatus("The other player left. Reload the page to start again.");
+        if (roomStarted && !gameOver) {             // they left in the middle: you win
+            board = resignBoard(board, 1 - myPlayer);
+            lastMove = { from: -1, end: -1, text: moverLabel(1 - myPlayer) + " left the game. You win." };
+            gameOver = true;
+            refresh();
+            loadAccount();
+        } else {
+            gameOver = true;
+            showStatus("The other player left.", [
+                { label: "Back to the start", kind: "Start", onClick: leaveRoom }
+            ]);
+        }
     } else if (msg.type === "error") {
         if (!online) {                                // could not get into a room
             openModal({
@@ -329,12 +351,12 @@ function authHeaders() {
 
 // Called by Mancala_game.js when a game against the computer ends. The server replays the moves
 // to check them and to work out the score, then adds the game to this player's history.
-function saveComputerGame(level, moves) {
+function saveComputerGame(level, moves, resigned) {
     if (!token) return;                                 // not logged in: nothing to save
     fetch(api("/api/computer-game"), {
         method: "POST",
         headers: authHeaders(),
-        body: JSON.stringify({level: level, moves: moves})
+        body: JSON.stringify({level: level, moves: moves, resigned: !!resigned})
     }).then(function (r) { if (r.ok) loadAccount(); })   // refresh the record shown at the top
         .catch(function () {});                          // a lost connection must not disturb the game
 }
@@ -639,6 +661,7 @@ function openAdminHistory(user) {
                 row.appendChild(who);
                 var result = modalNode("td");
                 result.appendChild(modalNode("span", outcomeWord(game.outcome), "res " + game.outcome));
+                if (game.resigned) result.appendChild(modalNode("span", game.outcome === "loss" ? "resigned" : "opponent resigned", "tag"));
                 row.appendChild(result);
                 row.appendChild(modalNode("td", game.my_score + " \u2013 " + game.opp_score, "score"));
                 table.appendChild(row);
@@ -707,7 +730,9 @@ function openAdminGames() {
                 row.appendChild(modalNode("td", game.player_a));
                 row.appendChild(modalNode("td", game.score_a + " \u2013 " + game.score_b, "score"));
                 row.appendChild(modalNode("td", game.player_b));
-                row.appendChild(modalNode("td", game.result === "A" ? game.player_a : game.result === "B" ? game.player_b : "Draw", "winner"));
+                var winnerCell = modalNode("td", game.result === "A" ? game.player_a : game.result === "B" ? game.player_b : "Draw", "winner");
+                if (game.resigned) winnerCell.appendChild(modalNode("span", "by resignation", "tag"));
+                row.appendChild(winnerCell);
                 table.appendChild(row);
             });
             var wrap = modalNode("div", null, "tableWrap tall");
@@ -796,11 +821,11 @@ function showAccount(info) {
     out.onclick = function () {
         if (online && roomStarted && !gameOver) {          // a real game is being played
             openModal({
-                title: "Leave the game?",
-                body: "You are in the middle of an online game. Logging out will leave the room and end the game for your opponent.",
+                title: "Log out in the middle of a game?",
+                body: "You lose this game, and your opponent wins. It is saved to both of your histories.",
                 buttons: [
                     { label: "Stay", kind: "ghost" },
-                    { label: "Log out and leave", kind: "Start", onClick: doLogout }
+                    { label: "Log out and resign", kind: "Start", onClick: function () { sendOnline({ type: "resign" }); doLogout(); } }
                 ]
             });
         } else {
@@ -821,7 +846,8 @@ function showAccount(info) {
     (info.games || []).forEach(function (game) {
         var item = document.createElement("li");
         var word = game.outcome === "win" ? "Win" : game.outcome === "loss" ? "Loss" : "Draw";
-        item.textContent = word + " against " + game.opponent + ", " + game.my_score + "-" + game.opp_score + ", " + game.played_at;
+        item.textContent = word + " against " + game.opponent + ", " + game.my_score + "-" + game.opp_score +
+            (game.resigned ? " (resigned)" : "") + ", " + game.played_at;
         list.appendChild(item);
     });
     if (!info.games || info.games.length === 0) {
@@ -832,6 +858,17 @@ function showAccount(info) {
     account.appendChild(list);
 }
 
+window.addEventListener("pagehide", function () {
+    if (online && !roomStarted) leaveRoom();
+    // Leaving in the middle of a game against the computer counts as a loss. sendBeacon still
+    // goes out while the page is closing, which an ordinary fetch does not.
+    if (countable && moveLog.length > 0 && !gameOver && !savedGame && token && navigator.sendBeacon) {
+        savedGame = true;
+        navigator.sendBeacon(api("/api/computer-game"), new Blob(
+            [JSON.stringify({level: LEVELS[levelIndex].key, moves: moveLog, resigned: true, token: token})],
+            {type: "application/json"}));
+    }
+});
 function loadAccount() {
     if (!token) {
         showAccount(null);
