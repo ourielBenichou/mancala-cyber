@@ -21,6 +21,7 @@ var vsComputer = false;  // changed by the "Opponent" button; true = computer pl
 var moveLog = [];        // every pit played in the current game, in order (sent to the server to save a game)
 var countable = false;   // true only if this whole game is against the computer, so it can be saved
 var savedGame = false;   // true once this game has been sent to the server
+var gameStamp = 0;       // a new number every game, so two games with the same moves both count
 var online = false;   // true while playing through the server
 var myPlayer = 0;     // 0 = A, 1 = B
 var board = [];
@@ -171,6 +172,7 @@ function showBoard() {
     current = 0;
     gameOver = false;
     moveLog = [];
+    gameStamp = Date.now();
     countable = vsComputer;     // a game is only saved if it is played against the computer from the first move
     savedGame = false;
     draw.className = "Win";
@@ -470,9 +472,11 @@ function refresh() {
 // When a game against the computer ends, send it to the server so it is kept in the history.
 // online.js does the sending (it knows the login); nothing happens if nobody is logged in.
 function saveComputerGameOnce(resigned) {
-    if (!countable || online || savedGame) return;
+    if (!countable || online || savedGame) return Promise.resolve();
     savedGame = true;
-    if (typeof saveComputerGame === "function") saveComputerGame(LEVELS[levelIndex].key, moveLog.slice(), !!resigned);
+    if (typeof saveComputerGame !== "function") return Promise.resolve();
+    var pending = saveComputerGame(LEVELS[levelIndex].key, moveLog.slice(), !!resigned);
+    return pending && typeof pending.then === "function" ? pending : Promise.resolve();
 }
 
 // ---------- resigning ----------
@@ -499,7 +503,7 @@ function askResign() {
         title: "Resign this game?",
         body: online
             ? "You lose, and your opponent wins. This cannot be undone."
-            : "You lose this game" + (countable && moveLog.length > 0 ? ", and it is saved to your history as a loss" : "") + ". This cannot be undone.",
+            : "You lose this game" + (countable && token ? ", and it is saved to your history as a loss" : "") + ". This cannot be undone.",
         buttons: [
             { label: "Keep playing", kind: "ghost", onClick: function () { resigning = false; } },
             { label: "Resign", kind: "Start", onClick: doResign }
@@ -507,15 +511,36 @@ function askResign() {
     });
 }
 
+// Stop a game against the computer. With recordLoss, it is saved as a loss (a resignation).
+// Logging out uses this too, so the computer cannot keep playing after the account is gone.
+function giveUpComputerGame(recordLoss) {
+    if (online || !vsComputer || gameOver || board.length === 0) return;
+    cancelAnimation();
+    resigning = false;
+    if (recordLoss && countable) {
+        board = resignBoard(board, 0);          // you are always A against the computer
+        lastMove = { from: -1, end: -1, text: "You resigned." };
+        gameOver = true;
+        var pending = saveComputerGameOnce(true);   // before refresh, which would otherwise save it as an ordinary game
+        refresh();
+        return pending;
+    }
+    gameOver = true;
+    board = [];
+    moveLog = [];
+    if (typeof startScreenHtml === "string") gameDiv.innerHTML = startScreenHtml;
+    updateLeaveGuard();
+}
+
 function doResign() {
     resigning = false;
     if (online) { sendOnline({ type: "resign" }); return; }
     if (gameOver || animating) return;
-    var loser = vsComputer ? 0 : current;   // against the computer it is always you, even during its turn
+    if (vsComputer) { giveUpComputerGame(true); return; }
+    var loser = current;                        // two people at one screen: whoever's turn it is gives up
     board = resignBoard(board, loser);
     lastMove = { from: -1, end: -1, text: moverLabel(loser) + " resigned." };
     gameOver = true;
-    saveComputerGameOnce(true);             // before refresh, which would otherwise save it as an ordinary game
     refresh();
 }
 

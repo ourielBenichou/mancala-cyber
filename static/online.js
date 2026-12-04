@@ -5,6 +5,7 @@
 var socket = null;
 var roomStarted = false;      // true once both players are in the room and a board has arrived
 var token = localStorage.getItem("mancalaToken") || "";
+var leavingAccount = false;                        // true while a logout is saving a game, so the record is not drawn and then wiped
 
 // Opening index.html from the folder has no address of its own, so it uses
 // the server on this computer. A page opened from a link uses that link.
@@ -293,49 +294,20 @@ onlineBtn.textContent = "Play online (2 devices)";
 onlineBtn.onclick = startOnline;
 gameDiv.parentNode.insertBefore(onlineBtn, gameDiv);
 
-// The address other computers should open. School Wi-Fi blocks the plain
-// 10.x link, so the server also publishes a public one.
+// This computer's address, for a phone on the same Wi-Fi. Shown as text, not a link.
+// On the hosted game (Render) there is no address to give, so this stays empty.
 var joinBox = document.createElement("p");
 joinBox.className = "welcome";
 document.querySelector("main").parentNode.insertBefore(joinBox, document.querySelector("main"));
 
-function addJoinLine(label, url) {
-    var line = document.createElement("div");
-    line.appendChild(document.createTextNode(label));
-    var link = document.createElement("a");
-    link.href = url;
-    link.textContent = url;
-    link.style.color = "#f0c05a";
-    line.appendChild(link);
-    joinBox.appendChild(line);
-}
-
-function showJoinInfo(tries) {
+function showJoinInfo() {
     fetch(api("/api/info")).then(function (r) { return r.json(); }).then(function (info) {
-        joinBox.textContent = "";
-        // On a hosted server (like Render) the address is the page you are already on,
-        // so there is nothing useful to say here.
-        var alreadyHere = info.public && !info.lan && info.public.replace(/\/+$/, "") === location.origin;
-        joinBox.style.display = alreadyHere ? "none" : "";
-        if (alreadyHere) return;
-        if (info.public) addJoinLine("Other computers, open: ", info.public);
-        if (info.lan) addJoinLine("Same Wi-Fi, open: ", info.lan);
-        if (info.note) {
-            var note = document.createElement("div");
-            note.textContent = info.note;
-            joinBox.appendChild(note);
-        }
-        if (!info.public && tries > 0) {
-            var waiting = document.createElement("div");
-            waiting.textContent = "Getting a link that works on other computers...";
-            joinBox.appendChild(waiting);
-            setTimeout(function () { showJoinInfo(tries - 1); }, 1000);
-        }
+        joinBox.textContent = info.ip ? ("On this Wi-Fi, open: " + info.ip + ":" + info.port) : "";
     }).catch(function () {
         joinBox.textContent = "The server is closed. Double-click start.bat, then refresh this page.";
     });
 }
-showJoinInfo(30);
+showJoinInfo();
 
 // ---------- accounts: unique username, password, and past games ----------
 
@@ -352,12 +324,12 @@ function authHeaders() {
 // Called by Mancala_game.js when a game against the computer ends. The server replays the moves
 // to check them and to work out the score, then adds the game to this player's history.
 function saveComputerGame(level, moves, resigned) {
-    if (!token) return;                                 // not logged in: nothing to save
-    fetch(api("/api/computer-game"), {
+    if (!token) return Promise.resolve();               // not logged in: nothing to save
+    return fetch(api("/api/computer-game"), {
         method: "POST",
         headers: authHeaders(),
-        body: JSON.stringify({level: level, moves: moves, resigned: !!resigned})
-    }).then(function (r) { if (r.ok) loadAccount(); })   // refresh the record shown at the top
+        body: JSON.stringify({level: level, moves: moves, resigned: !!resigned, game: gameStamp, token: token})
+    }).then(function (r) { if (r.ok && !leavingAccount) return loadAccount(); })   // refresh the record shown at the top
         .catch(function () {});                          // a lost connection must not disturb the game
 }
 
@@ -388,17 +360,27 @@ function postAccount(path, username, password) {
 // Log out. If you are in an online room, leave it first, so the room does not
 // stay open on the server with nobody behind it.
 function doLogout() {
-    if (online) {
-        leaveRoom();
-    } else if (socket) {                                // connected but not in a room yet
-        var stale = socket;
-        socket = null;
-        stale.close();
-    }
-    fetch(api("/api/logout"), {method: "POST", headers: authHeaders()});
-    token = "";
-    localStorage.removeItem("mancalaToken");
-    showAccount(null);
+    // Against the computer, leaving the account in the middle is a loss, and the game stops.
+    // The loss has to reach the server before the login is forgotten, or the server rejects it.
+    leavingAccount = true;
+    var pending = (!online && typeof giveUpComputerGame === "function") ? giveUpComputerGame(moveLog.length > 0) : null;
+    var finish = function () {
+        if (online) {
+            if (roomStarted && !gameOver) sendOnline({ type: "resign" });
+            leaveRoom();
+        } else if (socket) {                            // connected but not in a room yet
+            var stale = socket;
+            socket = null;
+            stale.close();
+        }
+        fetch(api("/api/logout"), {method: "POST", headers: authHeaders()});
+        token = "";
+        localStorage.removeItem("mancalaToken");
+        leavingAccount = false;
+        showAccount(null);
+    };
+    if (pending && typeof pending.then === "function") pending.then(finish, finish);
+    else finish();
 }
 
 // ---------- owner panel: see every player, read their history, block, delete ----------
@@ -819,13 +801,25 @@ function showAccount(info) {
     out.className = "ghost";
     out.textContent = "Log out";
     out.onclick = function () {
+        var computerLive = !online && vsComputer && !gameOver && board.length > 0;
         if (online && roomStarted && !gameOver) {          // a real game is being played
             openModal({
                 title: "Log out in the middle of a game?",
                 body: "You lose this game, and your opponent wins. It is saved to both of your histories.",
                 buttons: [
                     { label: "Stay", kind: "ghost" },
-                    { label: "Log out and resign", kind: "Start", onClick: function () { sendOnline({ type: "resign" }); doLogout(); } }
+                    { label: "Log out and resign", kind: "Start", onClick: doLogout }
+                ]
+            });
+        } else if (computerLive) {
+            openModal({
+                title: "Log out in the middle of a game?",
+                body: moveLog.length > 0
+                    ? "You lose this game, and it is saved to your history as a loss. The game stops."
+                    : "The game will stop.",
+                buttons: [
+                    { label: "Stay", kind: "ghost" },
+                    { label: moveLog.length > 0 ? "Log out and resign" : "Log out", kind: "Start", onClick: doLogout }
                 ]
             });
         } else {
@@ -865,16 +859,16 @@ window.addEventListener("pagehide", function () {
     if (countable && moveLog.length > 0 && !gameOver && !savedGame && token && navigator.sendBeacon) {
         savedGame = true;
         navigator.sendBeacon(api("/api/computer-game"), new Blob(
-            [JSON.stringify({level: LEVELS[levelIndex].key, moves: moveLog, resigned: true, token: token})],
+            [JSON.stringify({level: LEVELS[levelIndex].key, moves: moveLog, resigned: true, game: gameStamp, token: token})],
             {type: "application/json"}));
     }
 });
 function loadAccount() {
     if (!token) {
         showAccount(null);
-        return;
+        return Promise.resolve();
     }
-    fetch(api("/api/me"), {headers: authHeaders()})
+    return fetch(api("/api/me"), {headers: authHeaders()})
         .then(function (r) { return r.ok ? r.json() : null; })
         .then(function (info) {
             if (!info) {

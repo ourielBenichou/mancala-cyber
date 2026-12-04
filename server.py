@@ -6,20 +6,12 @@ Folder:   server.py next to a folder called "static" that holds index.html,
           Mancala_game.js, online.js and the images.
 
 Same-Wi-Fi play uses http://<this computer's address>:8000.
-This network blocks Cloudflare's tunnel port, so other computers use a
-free temporary link (https://....free.pinggy.net) instead. No domain to buy.
-That link lasts about an hour and dies when this program stops.
 """
-import atexit
 import os
 import random
-import re
 import socket
 import string
 import subprocess
-import threading
-import time
-import urllib.request
 from pathlib import Path
 
 import database
@@ -30,9 +22,6 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 PORT = 8000
-PUBLIC_URL = None          # https link other computers can open, once the tunnel is up
-SHARE_NOTE = ""            # shown on the page next to the link
-tunnel_proc = None
 STORE_A, STORE_B = 13, 6
 START = [4, 4, 4, 4, 4, 4, 0, 4, 4, 4, 4, 4, 4, 0]
 
@@ -310,13 +299,16 @@ def api_computer_game(body: dict, authorization: str = Header(default="")):
     resigned = body.get("resigned") is True and not is_over(board)
     if not is_over(board) and not resigned:
         return JSONResponse({"message": "That game is not finished"}, status_code=400)
-    if resigned and len(moves) == 0:
-        return JSONResponse({"message": "Nothing was played"}, status_code=400)
 
-    if last_computer_game.get(user["id"]) == moves:
+    # The same game can be reported twice (the page and a tab closing). A new game sends a new
+    # id, so resigning from the same position in a later game still counts.
+    marker = body.get("game")
+    if not isinstance(marker, int) or isinstance(marker, bool):
+        marker = tuple(moves)
+    if last_computer_game.get(user["id"]) == marker:
         return {"saved": False}
     result = database.record_computer_game(user["id"], level, board[STORE_A], board[STORE_B], resigned=resigned)
-    last_computer_game[user["id"]] = moves
+    last_computer_game[user["id"]] = marker
     return {"saved": True, "result": result}
 
 
@@ -429,25 +421,13 @@ def public_host_url():
 
 @app.get("/api/info")
 def api_info():
-    # The page reads this so the host can copy a link that actually works
-    # for the other computer, even if they opened http://127.0.0.1:8000.
-    hosted = public_host_url()
-    if hosted:
-        return JSONResponse(
-            {
-                "lan": None,
-                "public": hosted,
-                "note": "Both players open this link.",
-            },
-            headers={"Cache-Control": "no-store"},
-        )
+    """The page reads this to show this computer's address. On a hosted server (Render)
+    the page is already that address, so there is nothing to show."""
+    if public_host_url():
+        return JSONResponse({"ip": None}, headers={"Cache-Control": "no-store"})
     ips = [ip for ip in lan_ips() if not ip.startswith("127.")]
     return JSONResponse(
-        {
-            "lan": ("http://%s:%d" % (ips[0], PORT)) if ips else None,
-            "public": PUBLIC_URL,
-            "note": SHARE_NOTE,
-        },
+        {"ip": ips[0] if ips else None, "port": PORT},
         headers={"Cache-Control": "no-store"},
     )
 
@@ -513,142 +493,6 @@ def allow_windows_firewall():
     )
 
 
-def _askpass_env():
-    """ssh needs a password program even though Pinggy accepts an empty password."""
-    folder = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "mancala-cyber"
-    folder.mkdir(parents=True, exist_ok=True)
-    ask = folder / "askpass.cmd"
-    ask.write_text("@echo off\r\necho.\r\n", encoding="ascii")
-    env = os.environ.copy()
-    env["SSH_ASKPASS"] = str(ask)
-    env["SSH_ASKPASS_REQUIRE"] = "force"
-    env["DISPLAY"] = "1"
-    return env
-
-
-def _remember_public_url(line):
-    global PUBLIC_URL, SHARE_NOTE
-    match = re.search(r"https://[0-9a-zA-Z.-]+\.free\.pinggy\.net", line)
-    if match and PUBLIC_URL is None:
-        PUBLIC_URL = match.group(0)
-        SHARE_NOTE = (
-            "Both players must open this same link, then click Continue on the Caution page. "
-            "The link lasts about an hour. On this Wi-Fi, computers usually cannot open the 10.x address."
-        )
-        print("Other computers open:  %s" % PUBLIC_URL, flush=True)
-        print(SHARE_NOTE, flush=True)
-
-
-tunnel_stop = False
-tunnel_started = 0.0     # when the current tunnel process was launched
-
-
-def _public_link_ok():
-    if not PUBLIC_URL:
-        return True
-    try:
-        request = urllib.request.Request(PUBLIC_URL, headers={"User-Agent": "mancala-cyber"})
-        with urllib.request.urlopen(request, timeout=15) as response:
-            return response.status < 500
-    except Exception:
-        return False
-
-
-def start_public_link():
-    """Open a temporary public URL over normal web port 443.
-    Cloudflare's own tunnel port is blocked on this network, which is why
-    that link showed error 1033."""
-
-    def launch():
-        global SHARE_NOTE, tunnel_proc, PUBLIC_URL, tunnel_started
-        for _ in range(50):
-            try:
-                probe = socket.create_connection(("127.0.0.1", PORT), timeout=0.2)
-                probe.close()
-                break
-            except Exception:
-                time.sleep(0.2)
-        if not shutil_which("ssh"):
-            SHARE_NOTE = "OpenSSH is missing, so other computers must use the Wi-Fi address."
-            print(SHARE_NOTE, flush=True)
-            return
-
-        while not tunnel_stop:
-            PUBLIC_URL = None
-            tunnel_started = time.time()
-            tunnel_proc = subprocess.Popen(
-                ["ssh", "-p", "443", "-R0:127.0.0.1:%d" % PORT,
-                 "-o", "PreferredAuthentications=password",
-                 "-o", "PubkeyAuthentication=no",
-                 "-o", "StrictHostKeyChecking=accept-new",
-                 "-o", "ServerAliveInterval=30",
-                 "-o", "ConnectTimeout=20",
-                 "-o", "ExitOnForwardFailure=yes",
-                 "free.pinggy.io"],
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                encoding="utf-8", errors="replace", env=_askpass_env(),
-            )
-            for line in tunnel_proc.stdout:
-                _remember_public_url(line)
-            if tunnel_stop:
-                break
-            if PUBLIC_URL is None and SHARE_NOTE == "":
-                SHARE_NOTE = (
-                    "The public link did not start. If the other computer is on this Wi-Fi, "
-                    "use the Wi-Fi address above."
-                )
-                print(SHARE_NOTE, flush=True)
-            else:
-                print("Public link dropped. Opening a new one...", flush=True)
-            time.sleep(2)
-
-    def watch():
-        bad = 0
-        ticks = 0
-        while not tunnel_stop:
-            time.sleep(5)
-            ticks += 1
-            running = tunnel_proc is not None and tunnel_proc.poll() is None
-            # A tunnel can connect and then hang before it hands out a link. Restart it
-            # instead of waiting forever.
-            if PUBLIC_URL is None and running and time.time() - tunnel_started > 45:
-                print("The public link is taking too long. Trying again...", flush=True)
-                tunnel_proc.terminate()
-                continue
-            if ticks % 4 != 0:                      # the checks below run every 20 seconds
-                continue
-            if PUBLIC_URL is None or _public_link_ok():
-                bad = 0
-                continue
-            bad += 1
-            if bad >= 2 and running:
-                print("The public link stopped answering. Reconnecting...", flush=True)
-                tunnel_proc.terminate()
-                bad = 0
-
-    threading.Thread(target=launch, daemon=True).start()
-    threading.Thread(target=watch, daemon=True).start()
-
-
-def shutil_which(name):
-    for folder in os.environ.get("PATH", "").split(os.pathsep):
-        candidate = Path(folder) / (name + ".exe")
-        if candidate.exists():
-            return str(candidate)
-    return None
-
-
-def stop_public_link():
-    global tunnel_stop
-    tunnel_stop = True
-    if tunnel_proc is not None and tunnel_proc.poll() is None:
-        tunnel_proc.terminate()
-
-
-atexit.register(stop_public_link)
-
-
 if __name__ == "__main__":
     database.connect()
     database.ensure_owner()
@@ -658,7 +502,6 @@ if __name__ == "__main__":
     else:
         allow_windows_firewall()
         ip = lan_ips()[0]
-        print("Players on the same Wi-Fi open:  http://%s:%d" % (ip, PORT), flush=True)
-        print("If that address does not open on the other computer, use the link printed below.", flush=True)
-        start_public_link()
+        print("On this computer:        http://127.0.0.1:%d" % PORT, flush=True)
+        print("On this Wi-Fi, open:     %s:%d" % (ip, PORT), flush=True)
     uvicorn.run(app, host="0.0.0.0", port=int(os.environ.get("PORT", PORT)))
