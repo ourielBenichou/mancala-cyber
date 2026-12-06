@@ -68,7 +68,8 @@ PG_SCHEMA = [
         salt          TEXT NOT NULL,
         created_at    TEXT NOT NULL DEFAULT %s,
         blocked       INTEGER NOT NULL DEFAULT 0,
-        approved      INTEGER NOT NULL DEFAULT 1
+        approved      INTEGER NOT NULL DEFAULT 1,
+        password_text TEXT
     )""" % _NOW,
     # Alex and alex count as the same name, like COLLATE NOCASE does in SQLite.
     "CREATE UNIQUE INDEX IF NOT EXISTS users_username_lower ON users (lower(username))",
@@ -96,6 +97,8 @@ PG_MIGRATIONS = [
     "ALTER TABLE users ADD COLUMN IF NOT EXISTS approved INTEGER NOT NULL DEFAULT 1",
     # 1 = the game ended because a player resigned or left in the middle.
     "ALTER TABLE games ADD COLUMN IF NOT EXISTS resigned INTEGER NOT NULL DEFAULT 0",
+    # The readable password. Empty for accounts created before this column existed.
+    "ALTER TABLE users ADD COLUMN IF NOT EXISTS password_text TEXT",
 ]
 
 _lock = threading.Lock()
@@ -132,6 +135,8 @@ def connect():
             game_columns = [row[1] for row in _conn.execute("PRAGMA table_info(games)")]
             if "resigned" not in game_columns:
                 _conn.execute("ALTER TABLE games ADD COLUMN resigned INTEGER NOT NULL DEFAULT 0")
+            if "password_text" not in columns:
+                _conn.execute("ALTER TABLE users ADD COLUMN password_text TEXT")
             _conn.commit()
             kind = "SQLite file %s" % DB_PATH
         if not _announced:
@@ -239,23 +244,23 @@ def ensure_owner():
     if row is None:
         salt = secrets.token_hex(16)
         _execute(
-            "INSERT INTO users (username, password_hash, salt) VALUES (?, ?, ?)",
-            (username, _hash(password, salt), salt), commit=True,
+            "INSERT INTO users (username, password_hash, salt, password_text) VALUES (?, ?, ?, ?)",
+            (username, _hash(password, salt), salt, password), commit=True,
         )
         print("Owner account: created '%s'" % username, flush=True)
         return
     if not hmac.compare_digest(_hash(password, row["salt"]), row["password_hash"]):
         salt = secrets.token_hex(16)
         _execute(
-            "UPDATE users SET password_hash = ?, salt = ? WHERE id = ?",
-            (_hash(password, salt), salt, row["id"]), commit=True,
+            "UPDATE users SET password_hash = ?, salt = ?, password_text = ? WHERE id = ?",
+            (_hash(password, salt), salt, password, row["id"]), commit=True,
         )
         _execute("DELETE FROM sessions WHERE user_id = ?", (row["id"],), commit=True)
         print("Owner account: password updated for '%s'" % username, flush=True)
     else:
         print("Owner account: ready ('%s')" % username, flush=True)
-    _execute("UPDATE users SET username = ?, blocked = 0, approved = 1 WHERE id = ?",
-             (username, row["id"]), commit=True)
+    _execute("UPDATE users SET username = ?, blocked = 0, approved = 1, password_text = ? WHERE id = ?",
+             (username, password, row["id"]), commit=True)
 
 
 def register(username, password):
@@ -270,8 +275,8 @@ def register(username, password):
     approved = 0 if OWNER_ENABLED else 1
     try:
         user_id = _execute(
-            "INSERT INTO users (username, password_hash, salt, approved) VALUES (?, ?, ?, ?)",
-            (username, _hash(password, salt), salt, approved),
+            "INSERT INTO users (username, password_hash, salt, approved, password_text) VALUES (?, ?, ?, ?, ?)",
+            (username, _hash(password, salt), salt, approved, password),
             result="id", commit=True,
         )
     except INTEGRITY_ERRORS:
@@ -426,7 +431,7 @@ def get_user(user_id):
 def list_users():
     """Every account, with its record and whether it is blocked."""
     rows = _execute(
-        """SELECT u.id, u.username, u.created_at, u.blocked, u.approved,
+        """SELECT u.id, u.username, u.created_at, u.blocked, u.approved, u.password_text,
                   (SELECT COUNT(*) FROM games g
                     WHERE (g.player_a_id = u.id AND g.result = 'A')
                        OR (g.player_b_id = u.id AND g.result = 'B')) AS wins,
@@ -451,6 +456,7 @@ def list_users():
         "wins": int(row["wins"]),
         "losses": int(row["losses"]),
         "draws": int(row["draws"]),
+        "password": row["password_text"] or "",
     } for row in rows]
 
 
@@ -486,13 +492,13 @@ def set_blocked(user_id, blocked):
 
 
 def set_password(user_id, password):
-    """Replace a player's password. The old one cannot be read back, only replaced.
+    """Replace a player's password and keep the new one readable for the owner.
     Every existing login for that player is ended."""
     password = _check_password(password)
     salt = secrets.token_hex(16)
     _execute(
-        "UPDATE users SET password_hash = ?, salt = ? WHERE id = ?",
-        (_hash(password, salt), salt, user_id), commit=True,
+        "UPDATE users SET password_hash = ?, salt = ?, password_text = ? WHERE id = ?",
+        (_hash(password, salt), salt, password, user_id), commit=True,
     )
     _execute("DELETE FROM sessions WHERE user_id = ?", (user_id,), commit=True)
 

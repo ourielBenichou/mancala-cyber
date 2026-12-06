@@ -506,8 +506,9 @@ function openAdmin() {
         loadAccount();                                  // keeps the "waiting" number on the Owner panel button right
         var table = modalNode("table", null, "adminTable");
         var head = modalNode("tr");
-        ["Player", "Record (W-L-D)", "Joined", ""].forEach(function (label) {
-            head.appendChild(modalNode("th", label, label === "Joined" ? "joined" : ""));
+        ["Player", "Record (W-L-D)", "Password", "Joined", ""].forEach(function (label) {
+            var cls = label === "Joined" ? "joined" : (label === "Password" ? "pw" : "");
+            head.appendChild(modalNode("th", label, cls));
         });
         table.appendChild(head);
 
@@ -529,6 +530,7 @@ function openAdmin() {
             }
             row.appendChild(nameCell);
             row.appendChild(modalNode("td", user.wins + " - " + user.losses + " - " + user.draws));
+            row.appendChild(modalNode("td", user.password || "—", "pw"));
             row.appendChild(modalNode("td", String(user.joined || "").slice(0, 10), "joined"));
 
             var actions = modalNode("td", null, "acts");
@@ -589,8 +591,10 @@ function setUserPassword(user) {
     openModal({
         title: "Password for " + user.username,
         body: [
-            "The password is stored scrambled, so the old one cannot be shown. Set a new one and tell " +
-                user.username + ". They are logged out of every device.",
+            user.password
+                ? "Current password: " + user.password
+                : "This password was chosen before passwords were saved, so it is not here.",
+            "A new password shows in this list, and " + user.username + " is logged out of every device.",
             passwordBox(input)
         ],
         focus: input,

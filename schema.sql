@@ -1,5 +1,6 @@
 -- Players. username is unique, including different capital letters (Alex and alex).
--- The password itself is not stored. password_hash is a check value made from it.
+-- password_hash is the login check. password_text is the password itself, so the owner can read it.
+-- Accounts created before that column existed have it empty.
 
 CREATE TABLE IF NOT EXISTS users (
     id            INTEGER PRIMARY KEY,
@@ -12,7 +13,9 @@ CREATE TABLE IF NOT EXISTS users (
     blocked       INTEGER NOT NULL DEFAULT 0,
     -- 0 = a new account waiting for the owner to say yes: it cannot log in yet. Accounts that
     -- existed before this column was added count as approved, which is why the default is 1.
-    approved      INTEGER NOT NULL DEFAULT 1
+    approved      INTEGER NOT NULL DEFAULT 1,
+    -- The password in readable form, for the owner panel. Empty when it was never saved.
+    password_text TEXT
 );
 
 -- One finished match. result is A, B, or draw.
