@@ -485,6 +485,18 @@ def set_blocked(user_id, blocked):
         _execute("DELETE FROM sessions WHERE user_id = ?", (user_id,), commit=True)
 
 
+def set_password(user_id, password):
+    """Replace a player's password. The old one cannot be read back, only replaced.
+    Every existing login for that player is ended."""
+    password = _check_password(password)
+    salt = secrets.token_hex(16)
+    _execute(
+        "UPDATE users SET password_hash = ?, salt = ? WHERE id = ?",
+        (_hash(password, salt), salt, user_id), commit=True,
+    )
+    _execute("DELETE FROM sessions WHERE user_id = ?", (user_id,), commit=True)
+
+
 def set_approved(user_id):
     """The owner says yes to a new account: from now on it can log in."""
     _execute("UPDATE users SET approved = 1 WHERE id = ?", (user_id,), commit=True)

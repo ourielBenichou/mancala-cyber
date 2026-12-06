@@ -465,6 +465,23 @@ async def api_admin_block(user_id: int, body: dict, authorization: str = Header(
     return {"ok": True}
 
 
+@app.post("/api/admin/users/{user_id}/password")
+def api_admin_password(user_id: int, body: dict, authorization: str = Header(default="")):
+    owner, error = owner_or_error(authorization)
+    if error:
+        return error
+    target = database.get_user(user_id)
+    if target is None:
+        return JSONResponse({"message": "No such user"}, status_code=404)
+    if target["is_owner"]:
+        return JSONResponse({"message": "The owner password is set on the server, not here"}, status_code=400)
+    try:
+        database.set_password(user_id, body.get("password"))
+    except database.AuthError as error:
+        return JSONResponse({"message": str(error)}, status_code=400)
+    return {"ok": True}
+
+
 @app.delete("/api/admin/users/{user_id}")
 async def api_admin_delete(user_id: int, authorization: str = Header(default="")):
     owner, error = owner_or_error(authorization)

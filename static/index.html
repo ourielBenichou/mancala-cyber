@@ -81,6 +81,20 @@
             padding: 14px 12px 40px;
         }
         #aa { flex-basis: 100%; }
+        .playChoices {
+            flex-basis: 100%;
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: center;
+            align-items: flex-start;
+            gap: 12px;
+        }
+        .modeStack { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+        .diffRow { display: none; justify-content: center; align-items: center; flex-wrap: wrap; gap: 6px; }
+        .diffRow.show { display: flex; }
+        .diffRow button { padding: 7px 16px; font-size: 15px; }
+        .diffLabel { font-size: 14px; color: rgba(243, 232, 210, .75); margin-right: 2px; }
+        .diffLock { display: none; margin: 0; font-size: 13px; color: rgba(243, 232, 210, .7); }
 
         /* ---- buttons ---- */
         .Start, .ghost {
@@ -361,6 +375,17 @@
         .modalX:hover, .modalX:focus-visible { background: rgba(255, 255, 255, .24); outline: none; }
         .modalBody { font-size: 16px; line-height: 1.55; }
         .modalBody p { margin: 0 0 10px; }
+        .modalBody input {
+            width: min(260px, 70vw);
+            margin: 8px 0;
+            padding: 10px 14px;
+            border-radius: 999px;
+            border: 1px solid rgba(255, 255, 255, .28);
+            background: rgba(0, 0, 0, .25);
+            color: var(--bone);
+            font: inherit;
+        }
+        .modalBody .passwrap input { padding-right: 44px; }
         .modalBody h3 {
             margin: 16px 0 6px;
             font-size: 17px;

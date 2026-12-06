@@ -356,10 +356,11 @@ function onServerMessage(event) {
 }
 
 var onlineBtn = document.createElement("button");
+onlineBtn.type = "button";
 onlineBtn.className = "Start";
 onlineBtn.textContent = "Play online (2 devices)";
 onlineBtn.onclick = startOnline;
-gameDiv.parentNode.insertBefore(onlineBtn, gameDiv);
+playChoices.appendChild(onlineBtn);
 
 // This computer's address, for a phone on the same Wi-Fi. Shown as text, not a link.
 // On the hosted game (Render) there is no address to give, so this stays empty.
@@ -537,6 +538,9 @@ function openAdmin() {
                 button.onclick = handler;
                 actions.appendChild(button);
             }
+            if (!user.is_owner) {
+                addButton("Password", "", function () { setUserPassword(user); });
+            }
             if (!user.approved) {                       // a new account: say yes, or no (no deletes it)
                 addButton("Approve", "", function () {
                     adminCall("POST", "/api/admin/users/" + user.id + "/approve")
@@ -574,6 +578,31 @@ function openAdmin() {
             ]
         });
     }, adminNetworkFail);
+}
+
+function setUserPassword(user) {
+    var input = document.createElement("input");
+    input.type = "password";
+    input.placeholder = "New password";
+    input.autocomplete = "new-password";
+    input.maxLength = 100;
+    openModal({
+        title: "Password for " + user.username,
+        body: [
+            "The password is stored scrambled, so the old one cannot be shown. Set a new one and tell " +
+                user.username + ". They are logged out of every device.",
+            passwordBox(input)
+        ],
+        focus: input,
+        buttons: [
+            { label: "Back", kind: "ghost", onClick: function () { openAdmin(); return false; } },
+            { label: "Save password", kind: "Start", onClick: function () {
+                adminCall("POST", "/api/admin/users/" + user.id + "/password", {password: input.value})
+                    .then(function (r) { if (r.ok) openAdmin(); else adminFail(r); }, adminNetworkFail);
+                return false;
+            } }
+        ]
+    });
 }
 
 function confirmDelete(user) {

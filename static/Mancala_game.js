@@ -682,30 +682,53 @@ function difficultyLocked() {
 
 function updateDifficultyButton() {
     var locked = difficultyLocked();
-    diffBtn.style.display = (vsComputer && !online) ? "" : "none";
-    diffBtn.disabled = locked;
-    diffBtn.title = locked ? "Start a new game to change the difficulty" : "";
-    diffBtn.textContent = "Difficulty: " + LEVELS[levelIndex].name +
-        (locked ? " (locked during a game)" : " (click to change)");
+    diffRow.classList.toggle("show", vsComputer && !online);
+    diffRow.querySelectorAll("button").forEach(function (button, i) {
+        button.disabled = locked;
+        button.className = i === levelIndex ? "Start" : "ghost";
+        button.title = locked ? "Start a new game to change the difficulty" : "";
+    });
+    diffLock.style.display = locked && vsComputer && !online ? "" : "none";
 }
 
-function changeDifficulty() {
+function changeDifficulty(index) {
     if (difficultyLocked()) return;
-    levelIndex = (levelIndex + 1) % LEVELS.length;
+    levelIndex = index;
     updateDifficultyButton();
 }
 
 var modeBtn = document.createElement("button");
 modeBtn.id = "mode";
+modeBtn.type = "button";
 modeBtn.className = "Start";
 modeBtn.onclick = toggleMode;
-var diffBtn = document.createElement("button");
-diffBtn.id = "difficulty";
-diffBtn.className = "Start";
-diffBtn.onclick = changeDifficulty;
+var diffRow = document.createElement("div");
+diffRow.id = "difficulty";
+diffRow.className = "diffRow";
+var diffLabel = document.createElement("span");
+diffLabel.className = "diffLabel";
+diffLabel.textContent = "Difficulty";
+diffRow.appendChild(diffLabel);
+LEVELS.forEach(function (level, i) {
+    var button = document.createElement("button");
+    button.type = "button";
+    button.textContent = level.name;
+    button.onclick = function () { changeDifficulty(i); };
+    diffRow.appendChild(button);
+});
+var diffLock = document.createElement("p");
+diffLock.className = "diffLock";
+diffLock.textContent = "Locked until the next game";
+var modeStack = document.createElement("div");
+modeStack.className = "modeStack";
+modeStack.appendChild(modeBtn);
+modeStack.appendChild(diffRow);
+modeStack.appendChild(diffLock);
+var playChoices = document.createElement("div");
+playChoices.className = "playChoices";
+playChoices.appendChild(modeStack);
 var gameDiv = document.getElementById("aa");
-gameDiv.parentNode.insertBefore(modeBtn, gameDiv);
-gameDiv.parentNode.insertBefore(diffBtn, gameDiv);
+gameDiv.parentNode.insertBefore(playChoices, gameDiv);
 updateModeButton();
 
 // ---------- dialog: one reusable popup (replaces alert / prompt) ----------
@@ -825,7 +848,7 @@ function ShowRules() {
     tip.appendChild(document.createTextNode(
         "The bar above the board shows who is ahead (blue is Player A, red is Player B). " +
         "The Opponent button switches between playing a friend on this screen and playing the computer, which plays Player B. " +
-        "Against the computer, the Difficulty button picks Easy, Medium or Hard, and if you are logged in the game is saved to your history. " +
+        "Against the computer, Easy, Medium or Hard sits under that button, and if you are logged in the game is saved to your history. " +
         "\"Play online\" lets you play a friend on another device."));
     body.push(tip);
 
