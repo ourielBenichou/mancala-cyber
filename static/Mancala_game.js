@@ -266,6 +266,7 @@ function render(shownBoard, marks) {
         ? "<button type='button' class='ghost' onclick='askResign()'>Resign</button>" : "";
     document.getElementById("aa").innerHTML =
         "<div class='turns'>" + torA.outerHTML + torB.outerHTML + "</div>" +
+        (online && !gameOver ? "<div id='clock' class='clock'></div>" : "") +
         "<div class='evl'><span>A</span><div class='evlTrack'><div class='evlFill' style='width:" + pct +
         "%'></div></div><span>B</span><em>" + evaluation + "</em></div>" +
         "<div class='board'>" + storeHtml("storeA", 0, bd[STORE_A], markFor(STORE_A)) + pits +
@@ -275,6 +276,7 @@ function render(shownBoard, marks) {
         resignButton + "</div>";
     torA = document.getElementById("100");
     torB = document.getElementById("101");
+    if (typeof paintClock === "function") paintClock();
 }
 
 // ---------- animation: show every stone of a move travelling, so you can follow what happened ----------

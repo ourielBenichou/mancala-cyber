@@ -32,6 +32,46 @@ function askRematch() {
     sendOnline({ type: "restart" });
 }
 
+// The online turn clock. The server owns the real timer; this only shows it.
+var turnLeft = null;
+var turnDeadline = 0;
+var clockTimer = null;
+
+function paintClock() {
+    var el = document.getElementById("clock");
+    if (!el) return;
+    if (turnLeft === null || !online || gameOver) {
+        el.style.display = "none";
+        return;
+    }
+    el.style.display = "";
+    var secs = turnLeft;
+    var shown = "0:" + (secs < 10 ? "0" : "") + secs;
+    if (secs >= 60) {
+        var s = secs % 60;
+        shown = Math.floor(secs / 60) + ":" + (s < 10 ? "0" : "") + s;
+    }
+    el.textContent = (current === myPlayer ? "Your turn" : "Opponent's turn") + " · " + shown;
+    el.className = "clock" + (secs <= 5 ? " low" : "");
+}
+
+function setTurnClock(left) {
+    if (clockTimer) { clearInterval(clockTimer); clockTimer = null; }
+    if (typeof left !== "number") {
+        turnLeft = null;
+        paintClock();
+        return;
+    }
+    turnDeadline = Date.now() + left * 1000;
+    function tick() {
+        turnLeft = Math.max(0, Math.ceil((turnDeadline - Date.now()) / 1000));
+        paintClock();
+        if (turnLeft <= 0 && clockTimer) { clearInterval(clockTimer); clockTimer = null; }
+    }
+    tick();
+    clockTimer = setInterval(tick, 200);
+}
+
 function showStatus(text, buttons) {
     var area = document.getElementById("aa");
     area.textContent = "";
@@ -125,6 +165,7 @@ function leaveRoom() {
     modeBtn.style.display = "";
     updateModeButton();                           // the label and the difficulty button match the mode again
     onlineBtn.style.display = "";
+    setTurnClock(null);
     gameDiv.innerHTML = startScreenHtml;
 }
 
@@ -243,7 +284,11 @@ function showState(msg) {
 
     var last = msg.last;
     if (last && hadBoard && typeof last.pit === "number" && (last.player === 0 || last.player === 1)) {
-        animateMove(board.slice(), last.player, last.pit, msg.board, apply);
+        var timedOut = !!last.timeout;
+        animateMove(board.slice(), last.player, last.pit, msg.board, function () {
+            if (timedOut && lastMove) lastMove.text += " Time ran out.";
+            apply();
+        });
     } else {
         lastMove = null;
         apply();
@@ -265,6 +310,7 @@ function onServerMessage(event) {
         if (myPlayer === 0) showWaiting(msg.room);
         else showStatus("Joined room " + msg.room);
     } else if (msg.type === "state") {
+        setTurnClock(msg.over ? null : msg.left);
         afterAnimation(function () { showState(msg); });      // a board that arrives mid-animation waits its turn
     } else if (msg.type === "rematch") {
         rematchWants = msg.wants || [false, false];
@@ -278,6 +324,7 @@ function onServerMessage(event) {
     } else if (msg.type === "left") {
         cancelAnimation();
         opponentLeft = true;                       // before refresh, so the win banner does not offer another game
+        setTurnClock(null);
         var wasPlaying = roomStarted && !gameOver;
         if (wasPlaying) {                           // they left in the middle: you win
             board = resignBoard(board, 1 - myPlayer);

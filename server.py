@@ -7,11 +7,13 @@ Folder:   server.py next to a folder called "static" that holds index.html,
 
 Same-Wi-Fi play uses http://<this computer's address>:8000.
 """
+import asyncio
 import os
 import random
 import socket
 import string
 import subprocess
+import time
 from pathlib import Path
 
 import database
@@ -22,6 +24,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 PORT = 8000
+MOVE_SECONDS = int(os.environ.get("MANCALA_TURN_SECONDS", "30"))   # seconds for one online turn
 STORE_A, STORE_B = 13, 6
 START = [4, 4, 4, 4, 4, 4, 0, 4, 4, 4, 4, 4, 4, 0]
 
@@ -120,10 +123,56 @@ async def broadcast_rematch(room):
             await send(ws, message)
 
 
+def stop_clock(room):
+    """Cancel the countdown. A finished game, or a room somebody left, has no clock."""
+    room["clock_gen"] = room.get("clock_gen", 0) + 1
+    room["deadline"] = None
+    task = room.get("clock")
+    room["clock"] = None
+    if task is not None and not task.done():
+        task.cancel()
+
+
+def arm_clock(room):
+    """Give the player whose turn it is MOVE_SECONDS. Replaces any clock already running."""
+    stop_clock(room)
+    if finished(room) or None in room["players"]:
+        return
+    gen = room["clock_gen"]
+    room["deadline"] = time.time() + MOVE_SECONDS
+    room["clock"] = asyncio.create_task(_turn_clock(room, gen))
+
+
+async def _turn_clock(room, gen):
+    """When the time runs out, play a random legal pit for the player who stalled."""
+    try:
+        await asyncio.sleep(MOVE_SECONDS)
+    except asyncio.CancelledError:
+        return
+    if room.get("clock_gen") != gen or rooms.get(room.get("code")) is not room:
+        return
+    if finished(room) or None in room["players"]:
+        return
+    player = room["current"]
+    pits = legal_moves(room["board"], player)
+    if not pits or room.get("clock_gen") != gen:
+        return
+    pit = random.choice(pits)
+    room["board"], extra = apply_move(room["board"], player, pit)
+    room["last"] = {"player": player, "pit": int(pit), "timeout": True}
+    room["current"] = next_player(room["board"], player, extra)
+    room["clock"] = None                       # this wait is over; the new clock must not cancel the send
+    await broadcast_state(room)
+
+
 async def broadcast_state(room):
     remember_game(room)
+    arm_clock(room)
     board = room["board"]
     over = finished(room)
+    left = None
+    if room.get("deadline") and not over:
+        left = max(0, int(round(room["deadline"] - time.time())))
     message = {
         "type": "state",
         "board": board,
@@ -132,6 +181,7 @@ async def broadcast_state(room):
         "over": over,
         "last": room.get("last"),
         "resigned": room.get("resigned"),
+        "left": left,                           # seconds left for the player about to move; null when the game is over
         "result": (outcome(board) if room.get("resigned") is None else ("B" if room["resigned"] == 0 else "A")) if over else None,
     }
     for ws in room["players"]:
@@ -232,6 +282,7 @@ async def game_socket(ws: WebSocket):
                     room["resigned"] = me
                 remember_game(room)
                 await send(other, {"type": "left"})
+            stop_clock(room)
             rooms.pop(room["code"], None)
 
 
