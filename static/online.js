@@ -149,6 +149,7 @@ function leaveRoom() {
     socket = null;
     online = false;
     roomStarted = false;
+    sawOnlineMove = false;
     opponentLeft = false;
     rematchWants = [false, false];
     cancelAnimation();
@@ -174,13 +175,13 @@ function leaveRoom() {
 // The "Play online" popup: create a new room, or join a friend's room by code.
 // While a game on this screen is still going, a new online game has to wait.
 function updateOnlineButton() {
-    var busy = !online && board.length > 0 && !gameOver;
+    var busy = !online && board.length > 0;
     onlineBtn.disabled = busy;
-    onlineBtn.title = busy ? "Finish this game before starting another" : "";
+    onlineBtn.title = busy ? (gameOver ? "Use Play again or Main menu" : "Finish this game before starting another") : "";
 }
 
 function startOnline() {
-    if (!online && board.length > 0 && !gameOver) return;
+    if (!online && board.length > 0) return;          // the result screen has to be cleared first
     if (!token) {
         openModal({
             title: "Log in first",
@@ -266,6 +267,8 @@ function connectOnline(code) {
 
 // A new board from the server. If it came from a move, the stones are shown travelling first.
 function showState(msg) {
+    if (msg.last && typeof msg.last.pit === "number") sawOnlineMove = true;
+    else if (!msg.last && !msg.over) sawOnlineMove = false;   // a fresh board, including a rematch
     var hadBoard = roomStarted && board.length === 14 && !gameOver;     // there is an earlier board to move from
     roomStarted = true;
     if (msg.names) {
@@ -310,6 +313,7 @@ function onServerMessage(event) {
     if (msg.type === "joined") {
         online = true;
         roomStarted = false;
+        sawOnlineMove = false;
         vsComputer = false;
         myPlayer = msg.you;
         modeBtn.style.display = "none";
@@ -335,7 +339,7 @@ function onServerMessage(event) {
         cancelAnimation();
         opponentLeft = true;                       // before refresh, so the win banner does not offer another game
         setTurnClock(null);
-        var wasPlaying = roomStarted && !gameOver;
+        var wasPlaying = roomStarted && !gameOver && !msg.unplayed;
         if (wasPlaying) {                           // they left in the middle: you win
             board = resignBoard(board, 1 - myPlayer);
             lastMove = { from: -1, end: -1, text: moverLabel(1 - myPlayer) + " left the game. You win." };
@@ -467,7 +471,7 @@ function doLogout() {
     var pending = (!online && typeof giveUpComputerGame === "function") ? giveUpComputerGame(moveLog.length > 0) : null;
     var finish = function () {
         if (online) {
-            if (roomStarted && !gameOver) sendOnline({ type: "resign" });
+            if (roomStarted && !gameOver && sawOnlineMove) sendOnline({ type: "resign" });
             leaveRoom();
         } else if (socket) {                            // connected but not in a room yet
             var stale = socket;

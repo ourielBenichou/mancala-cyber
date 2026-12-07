@@ -268,7 +268,7 @@ async def game_socket(ws: WebSocket):
                     await broadcast_state(room)
 
             elif kind == "resign" and room is not None and None not in room["players"]:
-                if not finished(room):              # giving up: the other player wins
+                if not finished(room) and room.get("last") is not None:   # no move yet: nothing to win
                     room["resigned"] = me
                     await broadcast_state(room)
     except WebSocketDisconnect:
@@ -278,10 +278,11 @@ async def game_socket(ws: WebSocket):
             other = room["players"][1 - me]
             room["players"][me] = None          # so the one who stays cannot restart a game against nobody
             if other is not None and None not in room["user_ids"]:
-                if not finished(room):          # leaving in the middle is a loss
+                unplayed = room.get("last") is None and not finished(room)
+                if not finished(room) and not unplayed:   # leaving before any move is not a loss
                     room["resigned"] = me
                 remember_game(room)
-                await send(other, {"type": "left"})
+                await send(other, {"type": "left", "unplayed": unplayed})
             stop_clock(room)
             rooms.pop(room["code"], None)
 

@@ -19,6 +19,7 @@ var LEVELS = [
 var levelIndex = 2;       // which level is chosen (starts on Hard)
 var vsComputer = false;  // changed by the "Opponent" button; true = computer plays Player B
 var moveLog = [];        // every pit played in the current game, in order (sent to the server to save a game)
+var sawOnlineMove = false; // true once an online game has had a real move (the server owns that list)
 var countable = false;   // true only if this whole game is against the computer, so it can be saved
 var savedGame = false;   // true once this game has been sent to the server
 var gameStamp = 0;       // a new number every game, so two games with the same moves both count
@@ -262,8 +263,9 @@ function render(shownBoard, marks) {
     var pct = 50 + 50 * Math.max(-24, Math.min(24, evaluation)) / 24;     // A's share of the evaluation bar
     var note = (lastMove && !animating) ? escapeHtml(lastMove.text) : "&nbsp;";
     var playing = bd.length > 0 && !gameOver && !animating;
+    var quiet = (!online && !vsComputer) || (online ? !sawOnlineMove : moveLog.length === 0);
     var resignButton = playing
-        ? "<button type='button' class='ghost' onclick='askResign()'>Resign</button>" : "";
+        ? "<button type='button' class='ghost' onclick='askResign()'>" + (quiet ? "Cancel" : "Resign") + "</button>" : "";
     document.getElementById("aa").innerHTML =
         "<div class='turns'>" + torA.outerHTML + torB.outerHTML + "</div>" +
         (online && !gameOver ? "<div id='clock' class='clock'></div>" : "") +
@@ -461,6 +463,8 @@ function resultButton(label, kind, onClick, id) {
 function fillResult(el, title) {
     el.className = "Win-H";
     el.textContent = "";
+    var card = document.createElement("div");
+    card.className = "winCard";
     var heading = document.createElement("strong");
     heading.textContent = title;
     var note = document.createElement("span");
@@ -476,9 +480,10 @@ function fillResult(el, title) {
         actions.appendChild(resultButton("Play again", "Start", showBoard));
         actions.appendChild(resultButton("Main menu", "ghost", backToMenu));
     }
-    el.appendChild(heading);
-    el.appendChild(note);
-    el.appendChild(actions);
+    card.appendChild(heading);
+    card.appendChild(note);
+    card.appendChild(actions);
+    el.appendChild(card);
     updateResultPrompt();
 }
 
@@ -582,9 +587,48 @@ function updateLeaveGuard() {
     window.onbeforeunload = live ? function (event) { event.preventDefault(); event.returnValue = ""; } : null;
 }
 
+// A same-screen game between two people is not saved, so stopping it has no winner.
+// A game nobody has moved in is the same: it just goes away.
+function unscoredStop() {
+    return (!online && !vsComputer) || (online ? !sawOnlineMove : moveLog.length === 0);
+}
+
+function cancelThisGame() {
+    resigning = false;
+    cancelAnimation();
+    if (online) { leaveRoom(); return; }     // the room closes; nobody is given a win
+    gameOver = true;
+    board = [];
+    moveLog = [];
+    lastMove = null;
+    draw.className = "Win";
+    winA.className = "Win";
+    winB.className = "Win";
+    torA.style.display = "none";
+    torB.style.display = "none";
+    if (typeof startScreenHtml === "string") gameDiv.innerHTML = startScreenHtml;
+    updateLeaveGuard();
+    updateModeButton();
+}
+
 function askResign() {
     if (gameOver || animating || resigning) return;
+    if (unscoredStop() && (online ? !sawOnlineMove : moveLog.length === 0)) {
+        cancelThisGame();                     // nothing was played: no question, no result
+        return;
+    }
     resigning = true;
+    if (unscoredStop()) {
+        openModal({
+            title: "Cancel this game?",
+            body: "The game stops. Nobody wins or loses.",
+            buttons: [
+                { label: "Keep playing", kind: "ghost", onClick: function () { resigning = false; } },
+                { label: "Cancel", kind: "Start", onClick: function () { cancelThisGame(); } }
+            ]
+        });
+        return;
+    }
     openModal({
         title: "Resign this game?",
         body: online
@@ -621,14 +665,10 @@ function giveUpComputerGame(recordLoss) {
 
 function doResign() {
     resigning = false;
+    if (unscoredStop()) { cancelThisGame(); return; }
     if (online) { sendOnline({ type: "resign" }); return; }
     if (gameOver || animating) return;
     if (vsComputer) { giveUpComputerGame(true); return; }
-    var loser = current;                        // two people at one screen: whoever's turn it is gives up
-    board = resignBoard(board, loser);
-    lastMove = { from: -1, end: -1, text: moverLabel(loser) + " resigned." };
-    gameOver = true;
-    refresh();
 }
 
 function playMove(pit) {
@@ -659,13 +699,13 @@ function MoveStones(moved) {
 
 // A game that is still going keeps the opponent that was chosen for it.
 function modeLocked() {
-    return !online && board.length > 0 && !gameOver;
+    return !online && board.length > 0;     // also while the result is up, until Play again or Main menu
 }
 
 function updateModeButton() {
     var locked = modeLocked();
     modeBtn.disabled = locked;
-    modeBtn.title = locked ? "Finish this game before changing the opponent" : "";
+    modeBtn.title = locked ? (gameOver ? "Use Play again or Main menu" : "Finish this game before changing the opponent") : "";
     modeBtn.textContent = vsComputer
         ? "Opponent: Computer" + (locked ? "" : " (click to play 2 players)")
         : "Opponent: Human" + (locked ? "" : " (click to play against the computer)");
