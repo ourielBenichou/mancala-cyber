@@ -670,6 +670,7 @@ function updateModeButton() {
         ? "Opponent: Computer" + (locked ? "" : " (click to play 2 players)")
         : "Opponent: Human" + (locked ? "" : " (click to play against the computer)");
     updateDifficultyButton();
+    if (typeof updateOnlineButton === "function") updateOnlineButton();
 }
 
 function toggleMode() {

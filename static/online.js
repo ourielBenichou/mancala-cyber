@@ -172,7 +172,15 @@ function leaveRoom() {
 }
 
 // The "Play online" popup: create a new room, or join a friend's room by code.
+// While a game on this screen is still going, a new online game has to wait.
+function updateOnlineButton() {
+    var busy = !online && board.length > 0 && !gameOver;
+    onlineBtn.disabled = busy;
+    onlineBtn.title = busy ? "Finish this game before starting another" : "";
+}
+
 function startOnline() {
+    if (!online && board.length > 0 && !gameOver) return;
     if (!token) {
         openModal({
             title: "Log in first",
@@ -180,28 +188,6 @@ function startOnline() {
             buttons: [{ label: "OK", kind: "Start" }]
         });
         return;
-    }
-    // A computer game that has already started cannot be dropped. Leaving it is a loss,
-    // the same as resigning or logging out. A game with no moves yet just stops.
-    if (!online && vsComputer && !gameOver && board.length > 0) {
-        if (moveLog.length > 0) {
-            openModal({
-                title: "Leave this game for an online one?",
-                body: "You lose this game, and it is saved to your history as a loss.",
-                buttons: [
-                    { label: "Stay", kind: "ghost" },
-                    { label: "Leave and take the loss", kind: "Start", onClick: function () {
-                        var pending = giveUpComputerGame(true);
-                        var go = function () { openLobby(""); };
-                        if (pending && typeof pending.then === "function") pending.then(go, go);
-                        else go();
-                        return false;
-                    } }
-                ]
-            });
-            return;
-        }
-        giveUpComputerGame(false);
     }
     openLobby("");
 }
