@@ -152,6 +152,7 @@ function leaveRoom() {
     sawOnlineMove = false;
     opponentLeft = false;
     rematchWants = [false, false];
+    barWants = [false, false];
     cancelAnimation();
     onlineNames = null;
     if (old) old.close();
@@ -267,6 +268,7 @@ function connectOnline(code) {
 
 // A new board from the server. If it came from a move, the stones are shown travelling first.
 function showState(msg) {
+    if (msg.bar) barWants = msg.bar;
     if (msg.last && typeof msg.last.pit === "number") sawOnlineMove = true;
     else if (!msg.last && !msg.over) sawOnlineMove = false;   // a fresh board, including a rematch
     var hadBoard = roomStarted && board.length === 14 && !gameOver;     // there is an earlier board to move from
@@ -293,6 +295,9 @@ function showState(msg) {
         }
         refresh();
         if (msg.over) loadAccount();
+        if (msg.last && typeof msg.last.pit === "number" && socket && socket.readyState === 1) {
+            sendOnline({ type: "seen" });          // the stones have landed, so the turn clock may start
+        }
     }
 
     var last = msg.last;
@@ -324,8 +329,18 @@ function onServerMessage(event) {
         if (myPlayer === 0) showWaiting(msg.room);
         else showStatus("Joined room " + msg.room);
     } else if (msg.type === "state") {
-        setTurnClock(msg.over ? null : msg.left);
+        if (msg.over || (msg.last && typeof msg.last.pit === "number")) setTurnClock(null);
+        else setTurnClock(typeof msg.left === "number" ? msg.left : null);
         afterAnimation(function () { showState(msg); });      // a board that arrives mid-animation waits its turn
+    } else if (msg.type === "clock") {
+        afterAnimation(function () {
+            if (!gameOver) setTurnClock(msg.left);            // 30s begins once the stones have landed
+        });
+    } else if (msg.type === "bar") {
+        afterAnimation(function () {
+            barWants = msg.wants || [false, false];
+            if (board.length && !animating) refresh();
+        });
     } else if (msg.type === "rematch") {
         rematchWants = msg.wants || [false, false];
         if (typeof updateResultPrompt === "function") updateResultPrompt();

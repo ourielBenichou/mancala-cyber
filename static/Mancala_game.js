@@ -29,6 +29,8 @@ var board = [];
 var current = 0;         // whose turn: 0 = A, 1 = B
 var gameOver = false;
 var evaluation = 0;
+var showBar = false;             // local and computer games: this player's own switch
+var barWants = [false, false];   // online: the bar is shown only when both are true
 var animating = false;   // true while the stones of a move are being moved on screen
 var animGen = 0;         // changes when an animation is cancelled, so an old one stops by itself
 var pendingAfter = [];   // work waiting for the animation to end (online: the next board from the server)
@@ -235,6 +237,29 @@ function escapeHtml(text) {
     });
 }
 
+function barVisible() {
+    if (online) return !!(barWants[0] && barWants[1]);
+    return showBar;
+}
+
+function barButtonLabel() {
+    if (!online) return showBar ? "Hide score bar" : "Show score bar";
+    var mine = !!barWants[myPlayer];
+    var theirs = !!barWants[1 - myPlayer];
+    if (mine && theirs) return "Hide score bar";
+    if (mine) return "Waiting for opponent";
+    return "Show score bar";
+}
+
+function toggleBar() {
+    if (online) {
+        if (typeof sendOnline === "function") sendOnline({ type: "bar", want: !barWants[myPlayer] });
+        return;
+    }
+    showBar = !showBar;
+    if (board.length && !animating) refresh();
+}
+
 // Draws the board. With no arguments it draws the real game. The animation passes in a board that
 // is half way through a move, plus marks: { src: slot, drop: slot, cap: [slots] }.
 function render(shownBoard, marks) {
@@ -261,6 +286,19 @@ function render(shownBoard, marks) {
     }
     pits += "</div>";
     var pct = 50 + 50 * Math.max(-24, Math.min(24, evaluation)) / 24;     // A's share of the evaluation bar
+    var barHtml = "";
+    if (bd.length > 0) {
+        if (barVisible()) {
+            barHtml = "<div class='evl'><span>A</span><div class='evlTrack'><div class='evlFill' style='width:" + pct +
+                "%'></div></div><span>B</span><em>" + evaluation + "</em></div>";
+        }
+        var waiting = online && barWants[myPlayer] && !barWants[1 - myPlayer];
+        var offered = online && barWants[1 - myPlayer] && !barWants[myPlayer];
+        barHtml += "<div class='barToggle'><button type='button' class='ghost mini' onclick='toggleBar()' title='" +
+            (offered ? "Your opponent wants to see who is ahead" : (waiting ? "Click to take back your request" : "")) + "'>" + barButtonLabel() + "</button>" +
+            (offered ? "<span>Your opponent wants the score bar</span>" : "") +
+            (waiting ? "<span>It appears when you both want it</span>" : "") + "</div>";
+    }
     var note = (lastMove && !animating) ? escapeHtml(lastMove.text) : "&nbsp;";
     var playing = bd.length > 0 && !gameOver && !animating;
     var quiet = (!online && !vsComputer) || (online ? !sawOnlineMove : moveLog.length === 0);
@@ -269,8 +307,7 @@ function render(shownBoard, marks) {
     document.getElementById("aa").innerHTML =
         "<div class='turns'>" + torA.outerHTML + torB.outerHTML + "</div>" +
         (online && !gameOver ? "<div id='clock' class='clock'></div>" : "") +
-        "<div class='evl'><span>A</span><div class='evlTrack'><div class='evlFill' style='width:" + pct +
-        "%'></div></div><span>B</span><em>" + evaluation + "</em></div>" +
+        barHtml +
         "<div class='board'>" + storeHtml("storeA", 0, bd[STORE_A], markFor(STORE_A)) + pits +
         storeHtml("storeB", 13, bd[STORE_B], markFor(STORE_B)) + "</div>" +
         "<div class='moveNote'>" + note + "</div>" +
@@ -347,14 +384,14 @@ function runPending() {
     while (!animating && pendingAfter.length > 0) pendingAfter.shift()();
 }
 
-function showCallout(text) {                         // a short message that pops up over the board
-    var boardEl = document.querySelector("#aa .board");
-    if (!boardEl) return;
+function showCallout(text, bad) {                    // a short message over the board; it stays put while stones move
+    var old = document.querySelector("body > .callout");
+    if (old && old.parentNode) old.parentNode.removeChild(old);
     var tag = document.createElement("div");
-    tag.className = "callout";
+    tag.className = "callout" + (bad ? " bad" : "");
     tag.textContent = text;
-    boardEl.appendChild(tag);
-    setTimeout(function () { if (tag.parentNode) tag.parentNode.removeChild(tag); }, 1500);
+    document.body.appendChild(tag);
+    setTimeout(function () { if (tag.parentNode) tag.parentNode.removeChild(tag); }, 1600);
 }
 
 // One stone flies from one pit to the next. The little number is how many are still in the hand.
@@ -545,7 +582,7 @@ function checkGameOver() {
 }
 
 function refresh() {
-    evaluation = minimax(board, current, EVAL_DEPTH, -Infinity, Infinity);
+    evaluation = barVisible() ? minimax(board, current, EVAL_DEPTH, -Infinity, Infinity) : 0;
     render();
     torA.className = current === 0 ? "tor" : "notTurn";
     torB.className = current === 1 ? "tor" : "notTurn";
@@ -685,13 +722,15 @@ function playMove(pit) {
 }
 
 function MoveStones(moved) {
-    if (gameOver || animating || resigning) return;
-    if (vsComputer && current === 1) return;
-    if (online && current !== myPlayer) return;
+    if (gameOver || resigning) return;
+    if (animating) { showCallout("Wait for the stones to land.", true); return; }
+    if (vsComputer && current === 1) { showCallout("Wait for the computer.", true); return; }
+    if (online && current !== myPlayer) { showCallout("Wait for your turn.", true); return; }
     var id = Number(moved.id);
     var pit = id <= 6 ? 13 - id : id - 7;     // html id -> board slot
     var mine = current === 0 ? (pit >= 7 && pit <= 12) : (pit >= 0 && pit <= 5);
-    if (!mine || board[pit] === 0) return;
+    if (!mine) { showCallout("That pit is not yours.", true); return; }
+    if (board[pit] === 0) { showCallout("That pit is empty.", true); return; }
     playMove(pit);
 }
 
@@ -894,7 +933,9 @@ function ShowRules() {
     var tip = modalNode("div", null, "tip");
     tip.appendChild(modalNode("strong", "Good to know: "));
     tip.appendChild(document.createTextNode(
-        "The bar above the board shows who is ahead (blue is Player A, red is Player B). " +
+        "Show score bar reveals who is ahead (blue is Player A, red is Player B). On this computer the switch is yours. Online, the bar appears only when both players turn it on. " +
+        "Online, each turn lasts 30 seconds, and the clock starts once the stones have landed. " +
+        "Clicking an empty pit, or a pit that is not yours, explains why that move is not allowed. " +
         "The Opponent button chooses a friend on this screen or the computer, which plays Player B. That choice stays until the game is over. " +
         "Against the computer, Easy, Medium or Hard sits under that button, and if you are logged in the game is saved to your history. " +
         "\"Play online\" lets you play a friend on another device."));

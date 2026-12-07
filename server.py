@@ -123,14 +123,24 @@ async def broadcast_rematch(room):
             await send(ws, message)
 
 
+async def broadcast_bar(room):
+    """Tell both players who wants the score bar. It is shown only when both do."""
+    message = {"type": "bar", "wants": list(room.get("bar") or [False, False])}
+    for ws in room["players"]:
+        if ws is not None:
+            await send(ws, message)
+
+
 def stop_clock(room):
     """Cancel the countdown. A finished game, or a room somebody left, has no clock."""
     room["clock_gen"] = room.get("clock_gen", 0) + 1
     room["deadline"] = None
-    task = room.get("clock")
-    room["clock"] = None
-    if task is not None and not task.done():
-        task.cancel()
+    room["seen"] = [False, False]
+    for key in ("clock", "grace"):
+        task = room.get(key)
+        room[key] = None
+        if task is not None and not task.done():
+            task.cancel()
 
 
 def arm_clock(room):
@@ -141,6 +151,43 @@ def arm_clock(room):
     gen = room["clock_gen"]
     room["deadline"] = time.time() + MOVE_SECONDS
     room["clock"] = asyncio.create_task(_turn_clock(room, gen))
+
+
+def hold_clock(room):
+    """A move is being shown. The 30s starts after both players have watched the stones land."""
+    stop_clock(room)
+    if finished(room) or None in room["players"]:
+        return
+    gen = room["clock_gen"]
+    room["seen"] = [False, False]
+    room["grace"] = asyncio.create_task(_clock_grace(room, gen))
+
+
+async def _clock_grace(room, gen):
+    """If a screen never says the animation finished, start the turn anyway."""
+    try:
+        await asyncio.sleep(12)
+    except asyncio.CancelledError:
+        return
+    if room.get("clock_gen") != gen or rooms.get(room.get("code")) is not room:
+        return
+    if finished(room) or None in room["players"] or room.get("deadline") is not None:
+        return
+    room["grace"] = None
+    room["deadline"] = time.time() + MOVE_SECONDS
+    room["clock"] = asyncio.create_task(_turn_clock(room, gen))
+    await broadcast_clock(room)
+
+
+async def broadcast_clock(room):
+    """The turn has really started, so both screens show the same seconds left."""
+    left = None
+    if room.get("deadline") and not finished(room):
+        left = max(0, int(round(room["deadline"] - time.time())))
+    message = {"type": "clock", "left": left}
+    for ws in room["players"]:
+        if ws is not None:
+            await send(ws, message)
 
 
 async def _turn_clock(room, gen):
@@ -167,9 +214,14 @@ async def _turn_clock(room, gen):
 
 async def broadcast_state(room):
     remember_game(room)
-    arm_clock(room)
-    board = room["board"]
     over = finished(room)
+    if over or None in room["players"]:
+        stop_clock(room)
+    elif room.get("last") is None:
+        arm_clock(room)                         # opening position: nothing to watch first
+    else:
+        hold_clock(room)                        # the 30s waits until the stones have landed
+    board = room["board"]
     left = None
     if room.get("deadline") and not over:
         left = max(0, int(round(room["deadline"] - time.time())))
@@ -182,6 +234,7 @@ async def broadcast_state(room):
         "last": room.get("last"),
         "resigned": room.get("resigned"),
         "left": left,                           # seconds left for the player about to move; null when the game is over
+        "bar": list(room.get("bar") or [False, False]),
         "result": (outcome(board) if room.get("resigned") is None else ("B" if room["resigned"] == 0 else "A")) if over else None,
     }
     for ws in room["players"]:
@@ -222,7 +275,7 @@ async def game_socket(ws: WebSocket):
                         "code": code, "board": START[:], "current": 0,
                         "players": [ws, None], "user_ids": [user["id"], None],
                         "names": [user["username"], None], "recorded": False, "last": None, "resigned": None,
-                        "rematch": [False, False],
+                        "rematch": [False, False], "bar": [False, False],
                     }
                     rooms[code] = room
                     me = 0
@@ -267,6 +320,19 @@ async def game_socket(ws: WebSocket):
                     room["rematch"] = [False, False]
                     await broadcast_state(room)
 
+            elif kind == "bar" and room is not None and None not in room["players"]:
+                wants = room.setdefault("bar", [False, False])
+                wants[me] = bool(msg.get("want"))
+                await broadcast_bar(room)
+            elif kind == "seen" and room is not None and None not in room["players"]:
+                # Both screens have finished showing the move, so the 30s can start.
+                if finished(room) or room.get("deadline") is not None or room.get("last") is None:
+                    continue
+                seen = room.setdefault("seen", [False, False])
+                seen[me] = True
+                if all(seen):
+                    arm_clock(room)
+                    await broadcast_clock(room)
             elif kind == "resign" and room is not None and None not in room["players"]:
                 if not finished(room) and room.get("last") is not None:   # no move yet: nothing to win
                     room["resigned"] = me

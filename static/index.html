@@ -216,7 +216,7 @@
             align-items: center;
             gap: 10px;
             width: min(100%, 520px);
-            margin: 4px auto 0;
+            margin: 10px auto 0;
             font-weight: 700;
         }
         .evl span:first-child { color: #8fd3f4; }
@@ -231,6 +231,9 @@
         }
         .evlFill { height: 100%; background: #3aa6d6; transition: width .4s; }
         .evl em { font-style: normal; min-width: 48px; color: var(--brass); }
+        .barToggle { display: flex; flex-direction: column; align-items: center; gap: 4px; margin: 8px auto 0; }
+        .barToggle .mini { padding: 6px 14px; font-size: 14px; }
+        .barToggle span { font-size: 13px; color: rgba(243, 232, 210, .75); }
 
         /* ---- the board ---- */
         .board {
@@ -487,10 +490,10 @@
             animation: noteIn .35s ease-out;
         }
         .callout {
-            position: absolute;
+            position: fixed;
             left: 50%;
-            top: 50%;
-            z-index: 6;
+            top: 42%;
+            z-index: 1100;
             padding: 10px 26px;
             border-radius: 999px;
             font: 700 clamp(18px, 3.4vw, 30px) Georgia, serif;
@@ -500,6 +503,11 @@
             background: linear-gradient(#ffd978, var(--brass));
             box-shadow: 0 8px 22px rgba(0, 0, 0, .55), 0 0 26px rgba(240, 192, 90, .8);
             animation: calloutPop 1.4s ease-out forwards;
+        }
+        .callout.bad {
+            color: #fff;
+            background: linear-gradient(#ff8d78, #c44532);
+            box-shadow: 0 8px 22px rgba(0, 0, 0, .55), 0 0 26px rgba(196, 69, 50, .75);
         }
         @keyframes dropPulse {
             0% { transform: scale(1.14); box-shadow: inset 0 9px 18px rgba(0, 0, 0, .75), 0 0 0 4px rgba(255, 255, 255, .9), 0 0 24px rgba(255, 255, 255, .8); }
