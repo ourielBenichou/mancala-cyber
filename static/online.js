@@ -162,6 +162,8 @@ function leaveRoom() {
     draw.className = "Win";
     winA.className = "Win";
     winB.className = "Win";
+    board = [];
+    gameOver = true;
     modeBtn.style.display = "";
     updateModeButton();                           // the label and the difficulty button match the mode again
     onlineBtn.style.display = "";

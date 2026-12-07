@@ -514,7 +514,7 @@ function backToMenu() {
     torB.style.display = "none";
     if (typeof startScreenHtml === "string") gameDiv.innerHTML = startScreenHtml;
     updateLeaveGuard();
-    updateDifficultyButton();
+    updateModeButton();
 }
 
 function checkGameOver() {
@@ -546,7 +546,7 @@ function refresh() {
     torB.className = current === 1 ? "tor" : "notTurn";
     checkGameOver();
     if (gameOver) saveComputerGameOnce();
-    updateDifficultyButton();
+    updateModeButton();
     updateLeaveGuard();
     if (!gameOver && vsComputer && current === 1) {
         setTimeout(function () {
@@ -616,6 +616,7 @@ function giveUpComputerGame(recordLoss) {
     moveLog = [];
     if (typeof startScreenHtml === "string") gameDiv.innerHTML = startScreenHtml;
     updateLeaveGuard();
+    updateModeButton();
 }
 
 function doResign() {
@@ -656,20 +657,26 @@ function MoveStones(moved) {
 
 // ---------- opponent button (created here, so the HTML file needs no change) ----------
 
+// A game that is still going keeps the opponent that was chosen for it.
+function modeLocked() {
+    return !online && board.length > 0 && !gameOver;
+}
+
 function updateModeButton() {
-    document.getElementById("mode").textContent = vsComputer
-        ? "Opponent: Computer (click to play 2 players)"
-        : "Opponent: Human (click to play against the computer)";
+    var locked = modeLocked();
+    modeBtn.disabled = locked;
+    modeBtn.title = locked ? "Finish this game before changing the opponent" : "";
+    modeBtn.textContent = vsComputer
+        ? "Opponent: Computer" + (locked ? "" : " (click to play 2 players)")
+        : "Opponent: Human" + (locked ? "" : " (click to play against the computer)");
     updateDifficultyButton();
 }
 
 function toggleMode() {
+    if (modeLocked()) return;
     vsComputer = !vsComputer;
-    // Switching in the middle of a game means it was not all against the computer, so it is not saved.
-    countable = (moveLog.length > 0 && !gameOver) ? false : vsComputer;
+    countable = vsComputer;
     updateModeButton();
-    // If it is B's turn, the computer moves now. (During an animation, refresh() runs when it ends.)
-    if (board.length > 0 && !gameOver && !animating) refresh();
 }
 
 // ---------- difficulty button (only shown while playing the computer) ----------
@@ -847,7 +854,7 @@ function ShowRules() {
     tip.appendChild(modalNode("strong", "Good to know: "));
     tip.appendChild(document.createTextNode(
         "The bar above the board shows who is ahead (blue is Player A, red is Player B). " +
-        "The Opponent button switches between playing a friend on this screen and playing the computer, which plays Player B. " +
+        "The Opponent button chooses a friend on this screen or the computer, which plays Player B. That choice stays until the game is over. " +
         "Against the computer, Easy, Medium or Hard sits under that button, and if you are logged in the game is saved to your history. " +
         "\"Play online\" lets you play a friend on another device."));
     body.push(tip);
