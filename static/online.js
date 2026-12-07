@@ -181,6 +181,28 @@ function startOnline() {
         });
         return;
     }
+    // A computer game that has already started cannot be dropped. Leaving it is a loss,
+    // the same as resigning or logging out. A game with no moves yet just stops.
+    if (!online && vsComputer && !gameOver && board.length > 0) {
+        if (moveLog.length > 0) {
+            openModal({
+                title: "Leave this game for an online one?",
+                body: "You lose this game, and it is saved to your history as a loss.",
+                buttons: [
+                    { label: "Stay", kind: "ghost" },
+                    { label: "Leave and take the loss", kind: "Start", onClick: function () {
+                        var pending = giveUpComputerGame(true);
+                        var go = function () { openLobby(""); };
+                        if (pending && typeof pending.then === "function") pending.then(go, go);
+                        else go();
+                        return false;
+                    } }
+                ]
+            });
+            return;
+        }
+        giveUpComputerGame(false);
+    }
     openLobby("");
 }
 
