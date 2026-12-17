@@ -8,13 +8,13 @@
 
 var STORE_A = 13;
 var STORE_B = 6;
-var EVAL_DEPTH = 10;      // search depth for the evaluation bar
+var EVAL_DEPTH = 12;      // search depth for the evaluation bar
 // The computer's difficulty. depth = how many moves ahead it looks (see minimax below);
 // mistakes = how often it ignores its search and plays a random pit instead.
 var LEVELS = [
     { key: "easy",   name: "Easy",   depth: 4,  mistakes: 0.3 },
     { key: "medium", name: "Medium", depth: 6,  mistakes: 0 },
-    { key: "hard",   name: "Hard",   depth: 10, mistakes: 0 }
+    { key: "hard",   name: "Hard",   depth: 12, mistakes: 0 }
 ];
 var levelIndex = 2;       // which level is chosen (starts on Hard)
 var vsComputer = false;  // changed by the "Opponent" button; true = computer plays Player B
@@ -22,6 +22,8 @@ var moveLog = [];        // every pit played in the current game, in order (sent
 var sawOnlineMove = false; // true once an online game has had a real move (the server owns that list)
 var countable = false;   // true only if this whole game is against the computer, so it can be saved
 var savedGame = false;   // true once this game has been sent to the server
+var computerGaveUp = false;          // true when this computer game ended by resigning, not by the stores
+var computerSaveConfirmed = false;   // true once the server has accepted the result, so a refresh cannot drop it
 var gameStamp = 0;       // a new number every game, so two games with the same moves both count
 var online = false;   // true while playing through the server
 var myPlayer = 0;     // 0 = A, 1 = B
@@ -183,6 +185,8 @@ function showBoard() {
     gameStamp = Date.now();
     countable = vsComputer;     // a game is only saved if it is played against the computer from the first move
     savedGame = false;
+    computerGaveUp = false;
+    computerSaveConfirmed = false;
     draw.className = "Win";
     winA.className = "Win";
     winB.className = "Win";
@@ -686,6 +690,7 @@ function giveUpComputerGame(recordLoss) {
     resigning = false;
     if (recordLoss && countable) {
         board = resignBoard(board, 0);          // you are always A against the computer
+        computerGaveUp = true;
         lastMove = { from: -1, end: -1, text: "You resigned." };
         gameOver = true;
         var pending = saveComputerGameOnce(true);   // before refresh, which would otherwise save it as an ordinary game

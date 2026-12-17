@@ -13,6 +13,7 @@ import random
 import socket
 import string
 import subprocess
+import threading
 import time
 from pathlib import Path
 
@@ -410,6 +411,7 @@ def api_me(authorization: str = Header(default="")):
 # and only saves a game that followed them and really finished.
 
 last_computer_game = {}     # user id -> moves of the game saved last, so one game is not saved twice
+_computer_saves = threading.Lock()
 
 
 @app.post("/api/computer-game")
@@ -442,10 +444,17 @@ def api_computer_game(body: dict, authorization: str = Header(default="")):
     marker = body.get("game")
     if not isinstance(marker, int) or isinstance(marker, bool):
         marker = tuple(moves)
-    if last_computer_game.get(user["id"]) == marker:
-        return {"saved": False}
-    result = database.record_computer_game(user["id"], level, board[STORE_A], board[STORE_B], resigned=resigned)
-    last_computer_game[user["id"]] = marker
+    with _computer_saves:
+        if last_computer_game.get(user["id"]) == marker:
+            return {"saved": False}
+        last_computer_game[user["id"]] = marker     # claim it before writing, so a refresh cannot save it twice
+    try:
+        result = database.record_computer_game(user["id"], level, board[STORE_A], board[STORE_B], resigned=resigned)
+    except Exception:
+        with _computer_saves:
+            if last_computer_game.get(user["id"]) == marker:
+                last_computer_game.pop(user["id"], None)
+        raise
     return {"saved": True, "result": result}
 
 

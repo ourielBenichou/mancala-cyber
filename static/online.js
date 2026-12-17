@@ -445,12 +445,16 @@ function authHeaders() {
 // to check them and to work out the score, then adds the game to this player's history.
 function saveComputerGame(level, moves, resigned) {
     if (!token) return Promise.resolve();               // not logged in: nothing to save
+    var stamp = gameStamp;
     return fetch(api("/api/computer-game"), {
         method: "POST",
         headers: authHeaders(),
-        body: JSON.stringify({level: level, moves: moves, resigned: !!resigned, game: gameStamp, token: token})
-    }).then(function (r) { if (r.ok && !leavingAccount) return loadAccount(); })   // refresh the record shown at the top
-        .catch(function () {});                          // a lost connection must not disturb the game
+        body: JSON.stringify({level: level, moves: moves, resigned: !!resigned, game: stamp, token: token}),
+        keepalive: true
+    }).then(function (r) {
+        if (r.ok && stamp === gameStamp) computerSaveConfirmed = true;
+        if (r.ok && !leavingAccount) return loadAccount();   // refresh the record shown at the top
+    }).catch(function () {});                          // a lost connection must not disturb the game
 }
 
 function postAccount(path, username, password) {
@@ -1072,16 +1076,30 @@ function accountActions(info) {
     return actions;
 }
 
-window.addEventListener("pagehide", function () {
+// The browser throws away a sendBeacon whose type is application/json, so a refresh never
+// arrived. keepalive lets this request finish after the page is gone.
+function saveComputerGameOnLeave() {
+    if (!countable || online || moveLog.length === 0 || computerSaveConfirmed || !token) return;
+    var stamp = gameStamp;
+    computerSaveConfirmed = true;
+    fetch(api("/api/computer-game"), {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify({
+            level: LEVELS[levelIndex].key,
+            moves: moveLog.slice(),
+            resigned: !gameOver || computerGaveUp,
+            game: stamp,
+            token: token
+        }),
+        keepalive: true
+    }).catch(function () {});
+}
+
+window.addEventListener("pagehide", function (event) {
+    if (event.persisted) return;                 // the page is only frozen, not closed
+    saveComputerGameOnLeave();                    // while "online" still means an online game
     if (online && !roomStarted) leaveRoom();
-    // Leaving in the middle of a game against the computer counts as a loss. sendBeacon still
-    // goes out while the page is closing, which an ordinary fetch does not.
-    if (countable && moveLog.length > 0 && !gameOver && !savedGame && token && navigator.sendBeacon) {
-        savedGame = true;
-        navigator.sendBeacon(api("/api/computer-game"), new Blob(
-            [JSON.stringify({level: LEVELS[levelIndex].key, moves: moveLog, resigned: true, game: gameStamp, token: token})],
-            {type: "application/json"}));
-    }
 });
 function loadAccount() {
     if (!token) {
